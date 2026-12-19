@@ -6,8 +6,14 @@ import LogoTab from './components/LogoTab';
 import PlayerTab from './components/PlayerTab';
 import MatchupTab from './components/MatchupTab';
 import EditorModal from './components/EditorModal';
-import { LOGO_PROMPT, SPORT_PROMPTS } from './utils/prompts';
-import { getStoredApiKey, saveStoredApiKey, fileToB64, callGeminiImage } from './utils/geminiApi';
+import { LOGO_PROMPT, SPORT_PROMPTS, LOCAL_PLAYER_MODES } from './utils/prompts';
+import {
+  getStoredApiKey,
+  saveStoredApiKey,
+  fileToB64,
+  fileToDataURL,
+  callGeminiImage,
+} from './utils/geminiApi';
 import {
   browserRemoveBgFile,
   autoTrimDataURL,
@@ -18,29 +24,31 @@ import {
 
 export default function App() {
   const [theme, setTheme] = useState('dark');
-  const [activeTab, setActiveTab] = useState('logo'); // 'logo' | 'player' | 'matchup'
+  const [activeTab, setActiveTab] = useState('player'); // Open right into Player / Logo easily
   const [model, setModel] = useState('gemini-2.5-flash-image');
 
-  // API Key modal
   const [apiKey, setApiKey] = useState(getStoredApiKey());
-  const [keyModalOpen, setKeyModalOpen] = useState(!getStoredApiKey());
+  const [keyModalOpen, setKeyModalOpen] = useState(false);
   const [keyInput, setKeyInput] = useState(getStoredApiKey());
 
-  // Queues
+  // Logo queue
   const [logoItems, setLogoItems] = useState([]);
   const [logoMethod, setLogoMethod] = useState('browser');
 
+  // Player queue & Stage selection
   const [playerItems, setPlayerItems] = useState([]);
-  const [sport, setSport] = useState('football');
+  const [selectedPlayerId, setSelectedPlayerId] = useState(null);
+  const [playerMode, setPlayerMode] = useState('football');
   const [playerPrompt, setPlayerPrompt] = useState(SPORT_PROMPTS.football.prompt);
   const [autoRemoveBg, setAutoRemoveBg] = useState(true);
   const [autoBustCrop, setAutoBustCrop] = useState(true);
+  const [localBgTol, setLocalBgTol] = useState(40);
 
-  // Matchup slots (DataURLs)
+  // Matchup slots
   const [leftMatchup, setLeftMatchup] = useState(null);
   const [rightMatchup, setRightMatchup] = useState(null);
 
-  // Editor modal target: { type: 'logo' | 'player', item }
+  // Editor target
   const [editorTarget, setEditorTarget] = useState(null);
 
   // Toasts
@@ -50,46 +58,48 @@ export default function App() {
     setToasts((prev) => [...prev, { id, msg, kind }]);
     setTimeout(() => {
       setToasts((prev) => prev.filter((t) => t.id !== id));
-    }, 3400);
+    }, 3200);
   }, []);
 
-  // Theme sync
   useEffect(() => {
     document.documentElement.dataset.theme = theme;
   }, [theme]);
 
-  // Sport preset change
-  const handleSportChange = (newSport) => {
-    setSport(newSport);
-    setPlayerPrompt(SPORT_PROMPTS[newSport]?.prompt || SPORT_PROMPTS.general.prompt);
+  const handlePlayerModeChange = (newMode) => {
+    setPlayerMode(newMode);
+    if (SPORT_PROMPTS[newMode]) {
+      setPlayerPrompt(SPORT_PROMPTS[newMode].prompt);
+    }
   };
 
-  // Add files helper
-  const addFilesToQueue = useCallback((type, files) => {
-    const imageFiles = files.filter((f) => f.type.startsWith('image/') || f.name.endsWith('.svg'));
-    if (!imageFiles.length) return;
+  const addFilesToQueue = useCallback(
+    (type, files) => {
+      const imageFiles = files.filter(
+        (f) => f.type.startsWith('image/') || f.name.toLowerCase().endsWith('.svg')
+      );
+      if (!imageFiles.length) return;
 
-    const setter = type === 'logo' ? setLogoItems : setPlayerItems;
-    setter((prev) => {
-      const next = [...prev];
-      let added = 0;
-      for (const f of imageFiles) {
-        next.push({
-          id: `${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
-          name: f.name,
-          file: f,
-          status: 'pending',
-          result: null,
-          errorMsg: null,
-        });
-        added++;
+      const created = imageFiles.map((f) => ({
+        id: `${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+        name: f.name,
+        file: f,
+        status: 'pending',
+        result: null,
+        errorMsg: null,
+      }));
+
+      if (type === 'logo') {
+        setLogoItems((prev) => [...prev, ...created]);
+      } else {
+        setPlayerItems((prev) => [...prev, ...created]);
+        // Immediately focus the newly uploaded photo on the big Stage!
+        setSelectedPlayerId(created[created.length - 1].id);
       }
-      if (added) notify(`Додано файлів: ${added}`, 'ok');
-      return next;
-    });
-  }, [notify]);
+      notify(`Додано файлів: ${created.length}`, 'ok');
+    },
+    [notify]
+  );
 
-  // Matchup load file
   const loadMatchupFile = useCallback((side, file) => {
     const reader = new FileReader();
     reader.onload = (e) => {
@@ -106,7 +116,9 @@ export default function App() {
       const tag = document.activeElement?.tagName;
       if (tag === 'INPUT' || tag === 'TEXTAREA') return;
 
-      const items = [...(e.clipboardData?.items || [])].filter((i) => i.type.startsWith('image/'));
+      const items = [...(e.clipboardData?.items || [])].filter((i) =>
+        i.type.startsWith('image/')
+      );
       if (!items.length) return;
 
       const files = items.map((it, idx) => {
@@ -125,14 +137,31 @@ export default function App() {
     };
     window.addEventListener('paste', onPaste);
     return () => window.removeEventListener('paste', onPaste);
-  }, [activeTab, editorTarget, keyModalOpen, leftMatchup, rightMatchup, addFilesToQueue, loadMatchupFile, notify]);
+  }, [
+    activeTab,
+    editorTarget,
+    keyModalOpen,
+    leftMatchup,
+    rightMatchup,
+    addFilesToQueue,
+    loadMatchupFile,
+    notify,
+  ]);
 
   // Process Single Logo
   const processLogoOne = async (id) => {
     const item = logoItems.find((i) => i.id === id);
     if (!item || item.status === 'processing') return;
 
-    setLogoItems((prev) => prev.map((i) => (i.id === id ? { ...i, status: 'processing', errorMsg: null } : i)));
+    if (logoMethod === 'gemini' && !apiKey) {
+      setKeyModalOpen(true);
+      notify('Введіть API ключ Gemini', 'err');
+      return;
+    }
+
+    setLogoItems((prev) =>
+      prev.map((i) => (i.id === id ? { ...i, status: 'processing', errorMsg: null } : i))
+    );
     try {
       let resDataUrl;
       if (logoMethod === 'gemini') {
@@ -165,30 +194,55 @@ export default function App() {
     }
   };
 
-  // Process Single Player (Gemini + Automatic BG Removal + Standardized Bust Crop!)
+  // Process Single Player (Supports both NO-AI Local Modes AND Gemini AI Modes!)
   const processPlayerOne = async (id) => {
     const item = playerItems.find((i) => i.id === id);
     if (!item || item.status === 'processing') return;
 
-    setPlayerItems((prev) => prev.map((i) => (i.id === id ? { ...i, status: 'processing', errorMsg: null } : i)));
+    const localCfg = LOCAL_PLAYER_MODES[playerMode];
+    if (!localCfg && !apiKey) {
+      setKeyModalOpen(true);
+      notify('Для обробки через Gemini введіть API ключ (або оберіть режим «Без ШІ»)', 'err');
+      return;
+    }
+
+    setPlayerItems((prev) =>
+      prev.map((i) => (i.id === id ? { ...i, status: 'processing', errorMsg: null } : i))
+    );
+
     try {
-      const b64 = await fileToB64(item.file);
-      const rawB64 = await callGeminiImage({
-        apiKey,
-        b64,
-        mimeType: item.file.type,
-        prompt: playerPrompt,
-        model,
-      });
-      const rawUrl = `data:image/png;base64,${rawB64}`;
-      const standardizedUrl = await standardizePlayerPortrait(rawUrl, {
-        removeBg: autoRemoveBg,
-        autoBustCrop: autoBustCrop,
-      });
+      let standardizedUrl;
+
+      if (localCfg) {
+        // FAST LOCAL MODE WITHOUT AI: Center player, remove BG (optional), tight bust crop!
+        const sourceUrl = item.file ? await fileToDataURL(item.file) : item.result;
+        standardizedUrl = await standardizePlayerPortrait(sourceUrl, {
+          removeBg: localCfg.removeBg,
+          autoBustCrop: localCfg.autoBustCrop,
+          bgTolerance: localBgTol,
+        });
+      } else {
+        // GEMINI AI MODE + Post-standardization
+        const b64 = await fileToB64(item.file);
+        const rawB64 = await callGeminiImage({
+          apiKey,
+          b64,
+          mimeType: item.file.type,
+          prompt: playerPrompt,
+          model,
+        });
+        const rawUrl = `data:image/png;base64,${rawB64}`;
+        standardizedUrl = await standardizePlayerPortrait(rawUrl, {
+          removeBg: autoRemoveBg,
+          autoBustCrop: autoBustCrop,
+          bgTolerance: 38,
+        });
+      }
 
       setPlayerItems((prev) =>
         prev.map((i) => (i.id === id ? { ...i, status: 'done', result: standardizedUrl } : i))
       );
+      setSelectedPlayerId(id);
     } catch (err) {
       setPlayerItems((prev) =>
         prev.map((i) => (i.id === id ? { ...i, status: 'error', errorMsg: err.message } : i))
@@ -210,7 +264,6 @@ export default function App() {
     }
   };
 
-  // Download single & ZIP
   const downloadItem = (item) => {
     if (!item?.result) return;
     const a = document.createElement('a');
@@ -220,7 +273,9 @@ export default function App() {
   };
 
   const downloadZip = async (type) => {
-    const list = (type === 'logo' ? logoItems : playerItems).filter((i) => i.status === 'done' && i.result);
+    const list = (type === 'logo' ? logoItems : playerItems).filter(
+      (i) => i.status === 'done' && i.result
+    );
     if (!list.length) return;
     const zip = new JSZip();
     const folder = zip.folder(`${type}s_processed`);
@@ -234,31 +289,6 @@ export default function App() {
     a.download = `${type}s_processed.zip`;
     a.click();
     notify(`Завантажено ZIP (${list.length} файлів)`, 'ok');
-  };
-
-  // Send processed player directly to Matchup tab in 1 click
-  const sendPlayerToMatchup = (item) => {
-    const assignUrl = (url) => {
-      if (!leftMatchup) {
-        setLeftMatchup(url);
-        notify('Додано у Гравець 1 (ліворуч)', 'ok');
-      } else if (!rightMatchup) {
-        setRightMatchup(url);
-        notify('Додано у Гравець 2 (праворуч)', 'ok');
-      } else {
-        setLeftMatchup(url);
-        notify('Оновлено Гравець 1 (ліворуч)', 'ok');
-      }
-      setActiveTab('matchup');
-    };
-
-    if (item.result) {
-      assignUrl(item.result);
-    } else if (item.file) {
-      const r = new FileReader();
-      r.onload = (e) => assignUrl(e.target.result);
-      r.readAsDataURL(item.file);
-    }
   };
 
   return (
@@ -275,17 +305,22 @@ export default function App() {
         }}
       />
 
-      {/* TABS BAR */}
+      {/* TABS */}
       <div className="px-5 lg:px-7 bg-surface border-b border-border flex items-center gap-1 overflow-x-auto">
         {[
           { id: 'logo', label: 'Логотип', Icon: Shield, count: logoItems.length },
           { id: 'player', label: 'Фото гравця', Icon: User, count: playerItems.length },
-          { id: 'matchup', label: 'Пара гравців', Icon: Users, count: (leftMatchup ? 1 : 0) + (rightMatchup ? 1 : 0) },
+          {
+            id: 'matchup',
+            label: 'Пара гравців',
+            Icon: Users,
+            count: (leftMatchup ? 1 : 0) + (rightMatchup ? 1 : 0),
+          },
         ].map(({ id, label, Icon, count }) => (
           <button
             key={id}
             onClick={() => setActiveTab(id)}
-            className={`px-4 py-3.5 text-xs font-bold uppercase tracking-wider border-b-2 flex items-center gap-2 whitespace-nowrap transition ${
+            className={`px-4 py-3 font-display text-xs font-bold uppercase tracking-wider border-b-2 flex items-center gap-2 whitespace-nowrap transition ${
               activeTab === id
                 ? 'border-accent text-accent'
                 : 'border-transparent text-txt-faint hover:text-txt-dim'
@@ -303,7 +338,7 @@ export default function App() {
       </div>
 
       {/* MAIN CONTENT */}
-      <main className="flex-1 p-5 lg:p-7 max-w-[1600px] w-full mx-auto">
+      <main className="flex-1 p-4 lg:px-6 lg:py-5 max-w-[1640px] w-full mx-auto">
         {activeTab === 'logo' && (
           <LogoTab
             items={logoItems}
@@ -322,18 +357,24 @@ export default function App() {
         {activeTab === 'player' && (
           <PlayerTab
             items={playerItems}
-            sport={sport}
-            onSportChange={handleSportChange}
+            selectedId={selectedPlayerId}
+            setSelectedId={setSelectedPlayerId}
+            playerMode={playerMode}
+            onPlayerModeChange={handlePlayerModeChange}
             prompt={playerPrompt}
             setPrompt={setPlayerPrompt}
             onResetPrompt={() => {
-              setPlayerPrompt(SPORT_PROMPTS[sport]?.prompt || SPORT_PROMPTS.general.prompt);
-              notify('Промпт скинуто до стандартного');
+              if (SPORT_PROMPTS[playerMode]) {
+                setPlayerPrompt(SPORT_PROMPTS[playerMode].prompt);
+                notify('Промпт скинуто до стандартного');
+              }
             }}
             autoRemoveBg={autoRemoveBg}
             setAutoRemoveBg={setAutoRemoveBg}
             autoBustCrop={autoBustCrop}
             setAutoBustCrop={setAutoBustCrop}
+            localBgTol={localBgTol}
+            setLocalBgTol={setLocalBgTol}
             onAddFiles={(files) => addFilesToQueue('player', files)}
             onProcessOne={processPlayerOne}
             onProcessAll={() => processAll('player')}
@@ -341,7 +382,6 @@ export default function App() {
             onDownloadOne={downloadItem}
             onDownloadAll={() => downloadZip('player')}
             onRemove={(id) => setPlayerItems((prev) => prev.filter((i) => i.id !== id))}
-            onSendToMatchup={sendPlayerToMatchup}
           />
         )}
 
@@ -350,7 +390,9 @@ export default function App() {
             leftSlot={leftMatchup}
             rightSlot={rightMatchup}
             onLoadFile={loadMatchupFile}
-            onClearSlot={(side) => (side === 'left' ? setLeftMatchup(null) : setRightMatchup(null))}
+            onClearSlot={(side) =>
+              side === 'left' ? setLeftMatchup(null) : setRightMatchup(null)
+            }
             onOpenResultInEditor={(dataURL) => {
               const newItem = {
                 id: `matchup_${Date.now()}`,
@@ -368,7 +410,7 @@ export default function App() {
         )}
       </main>
 
-      {/* BUILT-IN CANVAS EDITOR MODAL */}
+      {/* EDITOR MODAL */}
       {editorTarget && (
         <EditorModal
           item={editorTarget.item}
@@ -399,9 +441,9 @@ export default function App() {
           className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-4"
         >
           <div className="bg-surface border border-border rounded-xl p-6 w-full max-w-md shadow-xl">
-            <h2 className="text-base font-extrabold mb-1.5">Gemini API ключ</h2>
+            <h2 className="font-display text-base font-extrabold mb-1.5">Gemini API ключ</h2>
             <p className="text-xs text-txt-dim mb-4 leading-relaxed">
-              Потрібен для обробки фото гравців та AI-реконструкції логотипів. Зберігається локально у вашому браузері.
+              Потрібен для режимів Gemini AI. Для локальної обрізки та видалення фону «Без ШІ» ключ не обов’язковий.
             </p>
             <input
               type="password"
@@ -424,7 +466,7 @@ export default function App() {
                   setKeyModalOpen(false);
                   notify('API ключ збережено', 'ok');
                 }}
-                className="h-9 px-5 rounded bg-accent text-[#08090a] font-bold text-xs hover:brightness-110 transition"
+                className="h-9 px-5 rounded bg-accent text-[#08090a] font-display font-bold text-xs hover:brightness-110 transition"
               >
                 Зберегти ключ
               </button>
@@ -438,7 +480,7 @@ export default function App() {
         {toasts.map((t) => (
           <div
             key={t.id}
-            className={`px-3.5 py-2.5 rounded-md bg-surface border text-xs shadow-lg max-w-xs ${
+            className={`px-3.5 py-2.5 rounded-lg bg-surface border text-xs shadow-lg max-w-xs ${
               t.kind === 'ok'
                 ? 'border-success text-success'
                 : t.kind === 'err'

@@ -2,6 +2,73 @@
 @tailwind components;
 @tailwind utilities;
 
+/* Fixel Text */
+@font-face {
+  font-family: 'FixelText';
+  src: url('/fonts/FixelText-Regular.woff2') format('woff2');
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: 'FixelText';
+  src: url('/fonts/FixelText-Medium.woff2') format('woff2');
+  font-weight: 500;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: 'FixelText';
+  src: url('/fonts/FixelText-SemiBold.woff2') format('woff2');
+  font-weight: 600;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: 'FixelText';
+  src: url('/fonts/FixelText-Bold.woff2') format('woff2');
+  font-weight: 700;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: 'FixelText';
+  src: url('/fonts/FixelText-ExtraBold.woff2') format('woff2');
+  font-weight: 800;
+  font-style: normal;
+  font-display: swap;
+}
+
+/* Fixel Display */
+@font-face {
+  font-family: 'FixelDisplay';
+  src: url('/fonts/FixelDisplay-SemiBold.woff2') format('woff2');
+  font-weight: 600;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: 'FixelDisplay';
+  src: url('/fonts/FixelDisplay-Bold.woff2') format('woff2');
+  font-weight: 700;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: 'FixelDisplay';
+  src: url('/fonts/FixelDisplay-ExtraBold.woff2') format('woff2');
+  font-weight: 800;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: 'FixelDisplay';
+  src: url('/fonts/FixelDisplay-Black.woff2') format('woff2');
+  font-weight: 900;
+  font-style: normal;
+  font-display: swap;
+}
+
 :root {
   --bg: #08090a;
   --surface: #0e1012;
@@ -10,8 +77,8 @@
   --border: #232729;
   --border-hi: #2e3336;
   --text: #f0f2f4;
-  --text-dim: #7a8490;
-  --text-faint: #4b535d;
+  --text-dim: #828c98;
+  --text-faint: #505862;
   --accent: #00e78a;
   --accent-2: #00c974;
   --accent-glow: rgba(0, 231, 138, 0.12);
@@ -29,14 +96,14 @@
   --border-hi: #b0b8c0;
   --text: #0e1012;
   --text-dim: #4a5460;
-  --text-faint: #88929c;
+  --text-faint: #808a96;
   --accent: #00b870;
   --accent-2: #009a5e;
   --accent-glow: rgba(0, 184, 112, 0.1);
 }
 
 body {
-  font-family: 'Inter', sans-serif;
+  font-family: 'FixelText', -apple-system, BlinkMacSystemFont, sans-serif;
   background-color: var(--bg);
   color: var(--text);
   font-size: 14px;
@@ -46,7 +113,7 @@ body {
 }
 
 .checker-bg {
-  background: repeating-conic-gradient(#242424 0% 25%, #161616 0% 50%) 0 0 / 20px 20px;
+  background: repeating-conic-gradient(#232323 0% 25%, #161616 0% 50%) 0 0 / 20px 20px;
 }
 [data-theme="light"] .checker-bg {
   background: repeating-conic-gradient(#dcdcdc 0% 25%, #f0f0f0 0% 50%) 0 0 / 20px 20px;

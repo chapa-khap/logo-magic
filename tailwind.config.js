@@ -8,7 +8,8 @@ export default {
   theme: {
     extend: {
       fontFamily: {
-        sans: ['Inter', 'sans-serif'],
+        sans: ['FixelText', '-apple-system', 'BlinkMacSystemFont', 'sans-serif'],
+        display: ['FixelDisplay', 'FixelText', 'sans-serif'],
         mono: ['JetBrains Mono', 'monospace'],
       },
       colors: {

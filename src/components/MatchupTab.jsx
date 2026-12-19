@@ -15,10 +15,10 @@ export default function MatchupTab({
   const [leftCfg, setLeftCfg] = useState({ flipped: false, scale: 1, dy: 0 });
   const [rightCfg, setRightCfg] = useState({ flipped: false, scale: 1, dy: 0 });
 
-  const [gap, setGap] = useState(0); // -50% .. +30%
-  const [bgMode, setBgMode] = useState('transparent'); // 'transparent' | 'white' | 'black' | 'custom'
+  const [gap, setGap] = useState(0);
+  const [bgMode, setBgMode] = useState('transparent');
   const [bgColor, setBgColor] = useState('#ffffff');
-  const [ratio, setRatio] = useState('free'); // 'free' | '2:1' | '1:1'
+  const [ratio, setRatio] = useState('free');
 
   const [leftImg, setLeftImg] = useState(null);
   const [rightImg, setRightImg] = useState(null);
@@ -33,7 +33,6 @@ export default function MatchupTab({
     loadImage(rightSlot).then(setRightImg).catch(() => setRightImg(null));
   }, [rightSlot]);
 
-  // Render composite canvas
   useEffect(() => {
     const rc = resultCanvasRef.current;
     if (!rc) return;
@@ -63,7 +62,6 @@ export default function MatchupTab({
       const pw = img.width * s;
       const ph = img.height * s;
       const ox = slotX + (slotSize - pw) / 2;
-      // Flush bottom alignment by default + user vertical offset
       const oy = totalH - ph + (cfg.dy / 100) * totalH;
 
       ctx.save();
@@ -89,7 +87,6 @@ export default function MatchupTab({
     }
   }, [leftImg, rightImg, leftCfg, rightCfg, gap, bgMode, bgColor, ratio]);
 
-  // Autocrop non-empty bounds on export
   const buildCroppedOutput = () => {
     const rc = resultCanvasRef.current;
     if (!rc) return null;
@@ -114,7 +111,6 @@ export default function MatchupTab({
     let x0 = Math.max(0, minX - pad);
     let y0 = Math.max(0, minY - pad);
     let cw = Math.min(w - x0, maxX - minX + 1 + pad * 2);
-    // Keep bottom flush (no extra empty space below chest!)
     let ch = Math.min(h - y0, maxY - y0 + 1);
 
     if (ratio === '2:1') {
@@ -153,8 +149,8 @@ export default function MatchupTab({
   const renderPlayerCard = (side, label, slotSrc, cfg, setCfg) => {
     const inputId = `mu-file-${side}`;
     return (
-      <div className="bg-surface border border-border rounded-lg p-4 flex flex-col gap-3">
-        <div className="text-[11px] font-bold tracking-wider uppercase text-txt-faint">
+      <div className="bg-surface border border-border rounded-xl p-4 flex flex-col gap-3">
+        <div className="font-display text-[11px] font-bold tracking-wider uppercase text-txt-faint">
           {label}
         </div>
 
@@ -168,12 +164,12 @@ export default function MatchupTab({
           }}
           className={`aspect-square rounded-lg border-2 flex flex-col items-center justify-center overflow-hidden transition ${
             slotSrc
-              ? 'border-border-hi checker-bg p-2'
+              ? 'border-border-hi checker-bg p-0'
               : 'border-dashed border-border bg-surface-2 hover:border-accent cursor-pointer p-4 text-center'
           }`}
         >
           {slotSrc ? (
-            <img src={slotSrc} alt={label} className="max-w-full max-h-full object-contain" />
+            <img src={slotSrc} alt={label} className="w-full h-full object-contain" />
           ) : (
             <>
               <User size={34} className="text-txt-faint mb-2" />
@@ -229,7 +225,7 @@ export default function MatchupTab({
             <div className="flex flex-wrap gap-1.5 pt-1">
               <button
                 onClick={() => setCfg({ ...cfg, flipped: !cfg.flipped })}
-                className={`flex-1 h-8 px-2 rounded border text-xs font-medium flex items-center justify-center gap-1 transition ${
+                className={`flex-1 h-8 px-2 rounded-lg border text-xs font-medium flex items-center justify-center gap-1 transition ${
                   cfg.flipped
                     ? 'border-accent text-accent bg-accent/10'
                     : 'border-border bg-surface-2 text-txt-dim hover:border-accent'
@@ -240,7 +236,7 @@ export default function MatchupTab({
 
               <button
                 onClick={() => setCfg({ flipped: false, scale: 1, dy: 0 })}
-                className="h-8 px-2.5 rounded border border-border bg-surface-2 text-txt-dim hover:text-txt transition"
+                className="h-8 px-2.5 rounded-lg border border-border bg-surface-2 text-txt-dim hover:text-txt transition"
                 title="Скинути позицію"
               >
                 <RotateCcw size={13} />
@@ -251,7 +247,7 @@ export default function MatchupTab({
                   setCfg({ flipped: false, scale: 1, dy: 0 });
                   onClearSlot(side);
                 }}
-                className="h-8 px-2.5 rounded border border-error/40 bg-surface-2 text-error/80 hover:bg-error/10 hover:text-error transition"
+                className="h-8 px-2.5 rounded-lg border border-error/40 bg-surface-2 text-error/80 hover:bg-error/10 hover:text-error transition"
                 title="Очистити слот"
               >
                 <Trash2 size={13} />
@@ -265,16 +261,13 @@ export default function MatchupTab({
 
   return (
     <div className="grid grid-cols-1 lg:grid-cols-[270px_1fr_270px] xl:grid-cols-[300px_1fr_300px] gap-4 items-start">
-      {/* LEFT PLAYER */}
       {renderPlayerCard('left', 'Гравець 1 (ліворуч)', leftSlot, leftCfg, setLeftCfg)}
 
-      {/* CENTER PREVIEW & CONTROLS */}
-      <div className="bg-surface border border-border rounded-lg p-4 flex flex-col gap-4 min-w-0">
-        <div className="text-[11px] font-bold tracking-wider uppercase text-accent text-center">
+      <div className="bg-surface border border-border rounded-xl p-4 flex flex-col gap-4 min-w-0">
+        <div className="font-display text-[11px] font-bold tracking-wider uppercase text-accent text-center">
           Результат пари гравців
         </div>
 
-        {/* Settings Bar */}
         <div className="p-3.5 rounded-lg bg-surface-2 border border-border space-y-3">
           <div className="flex flex-wrap items-center gap-3">
             <span className="text-xs text-txt-dim w-40 shrink-0">Відступ / перекриття:</span>
@@ -346,25 +339,23 @@ export default function MatchupTab({
           </div>
         </div>
 
-        {/* Result Preview */}
-        <div className="w-full min-h-[280px] max-h-[480px] rounded-lg border border-border checker-bg flex items-center justify-center overflow-hidden relative p-3">
+        <div className="w-full min-h-[280px] max-h-[480px] rounded-lg border border-border checker-bg flex items-center justify-center overflow-hidden relative p-2">
           <canvas
             ref={resultCanvasRef}
-            className="max-w-full max-h-[440px] object-contain block"
+            className="max-w-full max-h-[460px] object-contain block"
           />
           {!leftImg && !rightImg && (
             <div className="absolute inset-0 flex items-center justify-center text-xs text-txt-faint p-4 text-center pointer-events-none">
-              Завантажте гравців або перекиньте готовий портрет кнопкою «У пару»
+              Завантажте обох гравців або вставте через Ctrl+V
             </div>
           )}
         </div>
 
-        {/* Actions */}
         <div className="flex flex-wrap gap-2 justify-center">
           <button
             onClick={handleDownload}
             disabled={!leftImg && !rightImg}
-            className="h-9 px-5 rounded bg-accent text-[#08090a] font-bold text-xs flex items-center gap-1.5 hover:brightness-110 disabled:opacity-40 transition"
+            className="h-9 px-5 rounded-lg bg-accent text-[#08090a] font-display font-bold text-xs flex items-center gap-1.5 hover:brightness-110 disabled:opacity-40 transition"
           >
             <Download size={14} /> Завантажити PNG
           </button>
@@ -376,14 +367,13 @@ export default function MatchupTab({
               onOpenResultInEditor(url);
             }}
             disabled={!leftImg && !rightImg}
-            className="h-9 px-4 rounded bg-surface-2 border border-border text-xs font-semibold text-txt-dim flex items-center gap-1.5 hover:border-accent hover:text-accent disabled:opacity-40 transition"
+            className="h-9 px-4 rounded-lg bg-surface-2 border border-border text-xs font-semibold text-txt-dim flex items-center gap-1.5 hover:border-accent hover:text-accent disabled:opacity-40 transition"
           >
             <Edit3 size={14} /> Допрацювати в Редакторі
           </button>
         </div>
       </div>
 
-      {/* RIGHT PLAYER */}
       {renderPlayerCard('right', 'Гравець 2 (праворуч)', rightSlot, rightCfg, setRightCfg)}
     </div>
   );

@@ -1,15 +1,38 @@
 import React, { useEffect, useRef, useState, useCallback } from 'react';
 import {
-  X, Undo2, Redo2, RotateCcw, Check, Eraser, Wand2, Pipette,
-  Scissors, ZoomIn, ZoomOut, Maximize2, Crop, Sparkles
+  X,
+  Undo2,
+  Redo2,
+  RotateCcw,
+  Check,
+  Eraser,
+  Wand2,
+  Pipette,
+  Scissors,
+  ZoomIn,
+  ZoomOut,
+  Maximize2,
+  Crop,
+  Sparkles,
 } from 'lucide-react';
-import { autoTrimDataURL, floodFillRemoveBgCanvas, loadImage, standardizePlayerPortrait } from '../utils/imageProcessing';
+import {
+  autoTrimDataURL,
+  floodFillRemoveBgCanvas,
+  loadImage,
+  standardizePlayerPortrait,
+} from '../utils/imageProcessing';
 
 const ZOOM_STEPS = [0.15, 0.25, 0.33, 0.5, 0.67, 0.75, 1, 1.25, 1.5, 2, 2.5, 3, 4, 6];
 
+const hexToRgb = (hex) => ({
+  r: parseInt(hex.slice(1, 3), 16) || 0,
+  g: parseInt(hex.slice(3, 5), 16) || 0,
+  b: parseInt(hex.slice(5, 7), 16) || 0,
+});
+
 export default function EditorModal({ item, type, onClose, onSave, notify }) {
   const canvasRef = useRef(null);
-  const overlayCanvasRef = useRef(null); // For live Magic Wand highlight & brush preview
+  const overlayCanvasRef = useRef(null);
   const wrapRef = useRef(null);
 
   const [fileName, setFileName] = useState('');
@@ -17,26 +40,29 @@ export default function EditorModal({ item, type, onClose, onSave, notify }) {
 
   // Transform state (zoom & pan)
   const [scale, setScale] = useState(1);
-  const [offset, setOffset] = useState({ x: 0, y: 0 }); // canvas top-left in wrap coords
-  const [bgView, setBgView] = useState('checker'); // 'checker' | 'white' | 'black'
+  const [offset, setOffset] = useState({ x: 0, y: 0 });
+  const [bgView, setBgView] = useState('checker');
   const [spacePressed, setSpacePressed] = useState(false);
+  const [altPressed, setAltPressed] = useState(false);
 
-  // Clean Undo / Redo Stack (stores { width, height, imageData })
+  // Clean Undo / Redo Stack ({ width, height, data })
   const historyRef = useRef([]);
   const [histIndex, setHistIndex] = useState(-1);
 
-  // Active Tool: 'wand' | 'eraser' | 'crop' | null
+  // Active Tool: 'wand' | 'eraser' | 'smart_eraser' | 'crop' | null
   const [activeTool, setActiveTool] = useState(null);
 
-  // Magic Wand & BG settings
+  // Magic Wand & Edge BG settings
   const [wandTol, setWandTol] = useState(32);
   const [wandSmooth, setWandSmooth] = useState(1);
   const [wandContiguous, setWandContiguous] = useState(true);
   const [bgColor, setBgColor] = useState('#ffffff');
-  const [eyedropperActive, setEyedropperActive] = useState(false);
+  const [eyedropperTarget, setEyedropperTarget] = useState(null); // 'bg' | 'smart' | null
 
-  // Eraser settings
-  const [brushSize, setBrushSize] = useState(24);
+  // Eraser & Smart Color Eraser settings
+  const [brushSize, setBrushSize] = useState(28);
+  const [smartColor, setSmartColor] = useState('#ffffff');
+  const [smartTol, setSmartTol] = useState(38);
   const [cursorPos, setCursorPos] = useState(null);
   const isPaintingRef = useRef(false);
   const lastPaintPtRef = useRef(null);
@@ -45,12 +71,28 @@ export default function EditorModal({ item, type, onClose, onSave, notify }) {
   const isPanningRef = useRef(false);
   const panStartRef = useRef({ x: 0, y: 0, ox: 0, oy: 0 });
 
-  // Crop state (in canvas pixel coordinates)
+  // Crop state (Photoshop style)
   const [cropRect, setCropRect] = useState(null);
   const [cropAspect, setCropAspect] = useState(null);
   const cropDragRef = useRef(null);
 
-  // Initialize filename and load image
+  const fitToScreen = useCallback((w, h) => {
+    const wrap = wrapRef.current;
+    if (!wrap) return;
+    const cw = w || canvasRef.current?.width || 512;
+    const ch = h || canvasRef.current?.height || 512;
+    const pad = 44;
+    const availW = Math.max(100, wrap.clientWidth - pad);
+    const availH = Math.max(100, wrap.clientHeight - pad);
+    const s = Math.min(1, availW / cw, availH / ch);
+    setScale(s);
+    setOffset({
+      x: Math.round((wrap.clientWidth - cw * s) / 2),
+      y: Math.round((wrap.clientHeight - ch * s) / 2),
+    });
+  }, []);
+
+  // Load image on open
   useEffect(() => {
     if (!item) return;
     const matchExt = item.name.match(/\.[^.]+$/)?.[0] || '.png';
@@ -78,7 +120,6 @@ export default function EditorModal({ item, type, onClose, onSave, notify }) {
         ctx.clearRect(0, 0, c.width, c.height);
         ctx.drawImage(img, 0, 0);
 
-        // Reset history cleanly
         const snap = {
           width: c.width,
           height: c.height,
@@ -92,25 +133,8 @@ export default function EditorModal({ item, type, onClose, onSave, notify }) {
       }
     };
     loadInitial();
-  }, [item]);
+  }, [item, fitToScreen]);
 
-  const fitToScreen = useCallback((w, h) => {
-    const wrap = wrapRef.current;
-    if (!wrap) return;
-    const cw = w || canvasRef.current?.width || 512;
-    const ch = h || canvasRef.current?.height || 512;
-    const pad = 48;
-    const availW = Math.max(100, wrap.clientWidth - pad);
-    const availH = Math.max(100, wrap.clientHeight - pad);
-    const s = Math.min(1, availW / cw, availH / ch);
-    setScale(s);
-    setOffset({
-      x: Math.round((wrap.clientWidth - cw * s) / 2),
-      y: Math.round((wrap.clientHeight - ch * s) / 2),
-    });
-  }, []);
-
-  // Push snapshot to Undo/Redo stack (handles canvas resize from Crop / Trim properly!)
   const pushHistory = useCallback(() => {
     const c = canvasRef.current;
     if (!c) return;
@@ -129,21 +153,24 @@ export default function EditorModal({ item, type, onClose, onSave, notify }) {
     });
   }, []);
 
-  const restoreSnapshot = useCallback((idx) => {
-    const snap = historyRef.current[idx];
-    const c = canvasRef.current;
-    const oc = overlayCanvasRef.current;
-    if (!snap || !c || !oc) return;
-    const sizeChanged = c.width !== snap.width || c.height !== snap.height;
-    c.width = snap.width;
-    c.height = snap.height;
-    oc.width = snap.width;
-    oc.height = snap.height;
-    c.getContext('2d').putImageData(snap.data, 0, 0);
-    oc.getContext('2d').clearRect(0, 0, oc.width, oc.height);
-    setHistIndex(idx);
-    if (sizeChanged) fitToScreen(snap.width, snap.height);
-  }, [fitToScreen]);
+  const restoreSnapshot = useCallback(
+    (idx) => {
+      const snap = historyRef.current[idx];
+      const c = canvasRef.current;
+      const oc = overlayCanvasRef.current;
+      if (!snap || !c || !oc) return;
+      const sizeChanged = c.width !== snap.width || c.height !== snap.height;
+      c.width = snap.width;
+      c.height = snap.height;
+      oc.width = snap.width;
+      oc.height = snap.height;
+      c.getContext('2d').putImageData(snap.data, 0, 0);
+      oc.getContext('2d').clearRect(0, 0, oc.width, oc.height);
+      setHistIndex(idx);
+      if (sizeChanged) fitToScreen(snap.width, snap.height);
+    },
+    [fitToScreen]
+  );
 
   const handleUndo = useCallback(() => {
     if (histIndex > 0) {
@@ -169,9 +196,39 @@ export default function EditorModal({ item, type, onClose, onSave, notify }) {
     }
   };
 
-  // Keyboard shortcuts: Ctrl+Z, Ctrl+Y / Ctrl+Shift+Z, Spacebar pan, [ ] brush size, Esc
+  // Apply crop function (used by button and Enter key)
+  const applyCrop = useCallback(() => {
+    const c = canvasRef.current;
+    const oc = overlayCanvasRef.current;
+    if (!c || !oc || !cropRect) return;
+    const { x, y, w, h } = cropRect;
+    const tmp = document.createElement('canvas');
+    tmp.width = Math.max(1, Math.round(w));
+    tmp.height = Math.max(1, Math.round(h));
+    tmp.getContext('2d').drawImage(c, Math.round(-x), Math.round(-y));
+
+    c.width = tmp.width;
+    c.height = tmp.height;
+    oc.width = tmp.width;
+    oc.height = tmp.height;
+    const ctx = c.getContext('2d');
+    ctx.clearRect(0, 0, c.width, c.height);
+    ctx.drawImage(tmp, 0, 0);
+
+    setCropRect(null);
+    setActiveTool(null);
+    fitToScreen(c.width, c.height);
+    pushHistory();
+    notify('Кадрування застосовано ✓', 'ok');
+  }, [cropRect, fitToScreen, pushHistory, notify]);
+
+  // Keyboard shortcuts (Ctrl+Z, Ctrl+Y, Space, Alt prevent browser menu focus, [ ], Enter for crop, Esc)
   useEffect(() => {
     const onKeyDown = (e) => {
+      if (e.key === 'Alt') {
+        e.preventDefault(); // Prevents Windows browser menu bar from stealing drag/click!
+        setAltPressed(true);
+      }
       const tag = document.activeElement?.tagName;
       if (tag === 'INPUT' || tag === 'TEXTAREA') return;
 
@@ -189,31 +246,47 @@ export default function EditorModal({ item, type, onClose, onSave, notify }) {
       } else if (e.key === '[') {
         setBrushSize((s) => Math.max(2, s - 4));
       } else if (e.key === ']') {
-        setBrushSize((s) => Math.min(150, s + 4));
+        setBrushSize((s) => Math.min(180, s + 4));
+      } else if (e.key === 'Enter' && cropRect) {
+        e.preventDefault();
+        applyCrop();
       } else if (e.key === 'Escape') {
-        if (cropRect) setCropRect(null);
-        else if (activeTool) setActiveTool(null);
-        else onClose();
+        if (cropRect) {
+          setCropRect(null);
+          setActiveTool(null);
+        } else if (eyedropperTarget) {
+          setEyedropperTarget(null);
+        } else if (activeTool) {
+          setActiveTool(null);
+        } else {
+          onClose();
+        }
       }
     };
     const onKeyUp = (e) => {
       if (e.code === 'Space') setSpacePressed(false);
+      if (e.key === 'Alt') setAltPressed(false);
+    };
+    const onBlur = () => {
+      setAltPressed(false);
+      setSpacePressed(false);
     };
     window.addEventListener('keydown', onKeyDown);
     window.addEventListener('keyup', onKeyUp);
+    window.addEventListener('blur', onBlur);
     return () => {
       window.removeEventListener('keydown', onKeyDown);
       window.removeEventListener('keyup', onKeyUp);
+      window.removeEventListener('blur', onBlur);
     };
-  }, [handleUndo, handleRedo, cropRect, activeTool, onClose]);
+  }, [handleUndo, handleRedo, cropRect, activeTool, eyedropperTarget, applyCrop, onClose]);
 
-  // Clear wand hover overlay when tool changes
   useEffect(() => {
     const oc = overlayCanvasRef.current;
     if (oc) oc.getContext('2d').clearRect(0, 0, oc.width, oc.height);
   }, [activeTool, wandTol, wandContiguous]);
 
-  // Zoom around a wrap-local pivot point
+  // Zoom around pivot
   const zoomAt = (newScale, pivotX, pivotY) => {
     const wrap = wrapRef.current;
     if (!wrap) return;
@@ -229,8 +302,7 @@ export default function EditorModal({ item, type, onClose, onSave, notify }) {
   };
 
   const stepZoom = (dir) => {
-    let bestIdx = 0;
-    let bestDiff = 999;
+    let bestIdx = 0, bestDiff = 999;
     ZOOM_STEPS.forEach((v, i) => {
       const d = Math.abs(v - scale);
       if (d < bestDiff) { bestDiff = d; bestIdx = i; }
@@ -239,7 +311,6 @@ export default function EditorModal({ item, type, onClose, onSave, notify }) {
     zoomAt(ZOOM_STEPS[nextIdx]);
   };
 
-  // Wheel zoom to cursor
   useEffect(() => {
     const wrap = wrapRef.current;
     if (!wrap) return;
@@ -255,7 +326,6 @@ export default function EditorModal({ item, type, onClose, onSave, notify }) {
     return () => wrap.removeEventListener('wheel', onWheel);
   });
 
-  // Convert screen clientX/Y to canvas pixel coordinates
   const screenToCanvas = (clientX, clientY) => {
     const wrap = wrapRef.current;
     if (!wrap) return { x: 0, y: 0 };
@@ -266,7 +336,17 @@ export default function EditorModal({ item, type, onClose, onSave, notify }) {
     };
   };
 
-  // Compute Magic Wand mask (supports Contiguous flood-fill OR Global color match)
+  // Sample color from canvas pixel
+  const sampleCanvasHex = (cx, cy) => {
+    const c = canvasRef.current;
+    const ix = Math.floor(cx), iy = Math.floor(cy);
+    if (!c || ix < 0 || iy < 0 || ix >= c.width || iy >= c.height) return null;
+    const px = c.getContext('2d').getImageData(ix, iy, 1, 1).data;
+    if (px[3] === 0) return null;
+    return '#' + [px[0], px[1], px[2]].map((v) => v.toString(16).padStart(2, '0')).join('');
+  };
+
+  // Magic Wand mask
   const computeWandMask = (cx, cy) => {
     const c = canvasRef.current;
     if (!c) return null;
@@ -276,14 +356,14 @@ export default function EditorModal({ item, type, onClose, onSave, notify }) {
 
     const d = c.getContext('2d').getImageData(0, 0, w, h).data;
     const si = (y * w + x) * 4;
-    if (d[si + 3] === 0) return null; // already transparent
+    if (d[si + 3] === 0) return null;
 
     const sr = d[si], sg = d[si + 1], sb = d[si + 2];
-    const tolSq = wandTol * wandTol * 3; // perceptual scaled tolerance
+    const tolSq = wandTol * wandTol;
     const matches = (i4) => {
       if (d[i4 + 3] === 0) return false;
       const dr = d[i4] - sr, dg = d[i4 + 1] - sg, db = d[i4 + 2] - sb;
-      return (dr * dr + dg * dg + db * db) <= (wandTol * wandTol);
+      return dr * dr + dg * dg + db * db <= tolSq;
     };
 
     const mask = new Uint8Array(w * h);
@@ -315,13 +395,11 @@ export default function EditorModal({ item, type, onClose, onSave, notify }) {
     return mask;
   };
 
-  // Live Magic Wand hover preview (draws semi-transparent red tint on overlay canvas)
   const previewWandHover = (cx, cy) => {
     const oc = overlayCanvasRef.current;
     if (!oc) return;
     const octx = oc.getContext('2d');
     octx.clearRect(0, 0, oc.width, oc.height);
-    // Skip live preview on huge >2000px images to keep 60fps
     if (oc.width * oc.height > 2600000) return;
 
     const mask = computeWandMask(cx, cy);
@@ -331,7 +409,7 @@ export default function EditorModal({ item, type, onClose, onSave, notify }) {
     for (let i = 0; i < mask.length; i++) {
       if (mask[i]) {
         const i4 = i * 4;
-        od[i4] = 248;     // Red highlight
+        od[i4] = 248;
         od[i4 + 1] = 80;
         od[i4 + 2] = 96;
         od[i4 + 3] = 115;
@@ -382,8 +460,8 @@ export default function EditorModal({ item, type, onClose, onSave, notify }) {
     pushHistory();
   };
 
-  // Smooth continuous line eraser
-  const eraseStroke = (fromPt, toPt) => {
+  // Standard full eraser stroke
+  const eraseStandardStroke = (fromPt, toPt) => {
     const c = canvasRef.current;
     if (!c) return;
     const ctx = c.getContext('2d');
@@ -399,10 +477,81 @@ export default function EditorModal({ item, type, onClose, onSave, notify }) {
     ctx.restore();
   };
 
-  // Mouse handlers on workspace
+  // SMART COLOR ERASER (erases ONLY pixels matching smartColor within smartTol, with smooth edge feathering!)
+  const eraseSmartColorStroke = (fromPt, toPt) => {
+    const c = canvasRef.current;
+    if (!c) return;
+    const ctx = c.getContext('2d');
+    const r = brushSize / 2;
+    const { r: tr, g: tg, b: tb } = hexToRgb(smartColor);
+
+    const dx = toPt.x - fromPt.x;
+    const dy = toPt.y - fromPt.y;
+    const dist = Math.hypot(dx, dy);
+    const stepSize = Math.max(1, r * 0.28);
+    const steps = Math.max(1, Math.ceil(dist / stepSize));
+
+    // Compute bounding box of entire segment for fast single getImageData/putImageData
+    const minX = Math.max(0, Math.floor(Math.min(fromPt.x, toPt.x) - r - 2));
+    const minY = Math.max(0, Math.floor(Math.min(fromPt.y, toPt.y) - r - 2));
+    const maxX = Math.min(c.width, Math.ceil(Math.max(fromPt.x, toPt.x) + r + 2));
+    const maxY = Math.min(c.height, Math.ceil(Math.max(fromPt.y, toPt.y) + r + 2));
+    const bw = maxX - minX;
+    const bh = maxY - minY;
+    if (bw <= 0 || bh <= 0) return;
+
+    const imgData = ctx.getImageData(minX, minY, bw, bh);
+    const d = imgData.data;
+    const rSq = r * r;
+    const innerTol = smartTol * 0.78;
+    const outerTol = smartTol * 1.18;
+
+    for (let s = 0; s <= steps; s++) {
+      const t = steps === 0 ? 0 : s / steps;
+      const cx = fromPt.x + dx * t;
+      const cy = fromPt.y + dy * t;
+
+      const x0 = Math.max(minX, Math.floor(cx - r));
+      const y0 = Math.max(minY, Math.floor(cy - r));
+      const x1 = Math.min(maxX - 1, Math.ceil(cx + r));
+      const y1 = Math.min(maxY - 1, Math.ceil(cy + r));
+
+      for (let py = y0; py <= y1; py++) {
+        const dyPx = py - cy;
+        for (let px = x0; px <= x1; px++) {
+          const dxPx = px - cx;
+          const dSq = dxPx * dxPx + dyPx * dyPx;
+          if (dSq > rSq) continue;
+
+          const idx = ((py - minY) * bw + (px - minX)) * 4;
+          if (d[idx + 3] === 0) continue;
+
+          const cr = d[idx] - tr;
+          const cg = d[idx + 1] - tg;
+          const cb = d[idx + 2] - tb;
+          const cDist = Math.sqrt(cr * cr + cg * cg + cb * cb);
+
+          if (cDist <= outerTol) {
+            // Soft spatial falloff near brush rim + soft color falloff near tolerance boundary
+            const radialFactor = dSq > rSq * 0.64 ? 1 - (Math.sqrt(dSq) - r * 0.8) / (r * 0.2) : 1;
+            const colorFactor =
+              cDist <= innerTol ? 1 : 1 - (cDist - innerTol) / Math.max(1, outerTol - innerTol);
+            const strength = Math.max(0, Math.min(1, radialFactor * colorFactor));
+            d[idx + 3] = Math.round(d[idx + 3] * (1 - strength));
+          }
+        }
+      }
+    }
+
+    ctx.putImageData(imgData, minX, minY);
+  };
+
+  // Workspace mouse events
   const onWrapMouseDown = (e) => {
-    // Middle click or Space+LeftClick => Pan
-    if (e.button === 1 || (e.button === 0 && (spacePressed || (!activeTool && !eyedropperActive)))) {
+    if (
+      e.button === 1 ||
+      (e.button === 0 && (spacePressed || (!activeTool && !eyedropperTarget)))
+    ) {
       e.preventDefault();
       isPanningRef.current = true;
       panStartRef.current = { x: e.clientX, y: e.clientY, ox: offset.x, oy: offset.y };
@@ -412,16 +561,29 @@ export default function EditorModal({ item, type, onClose, onSave, notify }) {
     if (e.button !== 0) return;
     const pt = screenToCanvas(e.clientX, e.clientY);
 
-    if (eyedropperActive) {
-      const c = canvasRef.current;
-      const ix = Math.floor(pt.x), iy = Math.floor(pt.y);
-      if (c && ix >= 0 && iy >= 0 && ix < c.width && iy < c.height) {
-        const px = c.getContext('2d').getImageData(ix, iy, 1, 1).data;
-        const hex = '#' + [px[0], px[1], px[2]].map((v) => v.toString(16).padStart(2, '0')).join('');
-        setBgColor(hex);
-        notify(`Колір фону вибрано: ${hex}`);
+    // Explicit Eyedropper button
+    if (eyedropperTarget) {
+      const hex = sampleCanvasHex(pt.x, pt.y);
+      if (hex) {
+        if (eyedropperTarget === 'bg') setBgColor(hex);
+        else setSmartColor(hex);
+        notify(`Вибрано колір: ${hex}`, 'ok');
       }
-      setEyedropperActive(false);
+      setEyedropperTarget(null);
+      return;
+    }
+
+    // ALT + CLICK with Smart Eraser (or normal Eraser!) => Pick target color instantly like Photoshop!
+    if ((e.altKey || altPressed) && (activeTool === 'smart_eraser' || activeTool === 'eraser')) {
+      e.preventDefault();
+      const hex = sampleCanvasHex(pt.x, pt.y);
+      if (hex) {
+        setSmartColor(hex);
+        if (activeTool !== 'smart_eraser') setActiveTool('smart_eraser');
+        notify(`Розумна гумка — колір ${hex}`, 'ok');
+      } else {
+        notify('Клікніть на непрозорий піксель для вибору кольору');
+      }
       return;
     }
 
@@ -430,7 +592,11 @@ export default function EditorModal({ item, type, onClose, onSave, notify }) {
     } else if (activeTool === 'eraser') {
       isPaintingRef.current = true;
       lastPaintPtRef.current = pt;
-      eraseStroke(pt, pt);
+      eraseStandardStroke(pt, pt);
+    } else if (activeTool === 'smart_eraser') {
+      isPaintingRef.current = true;
+      lastPaintPtRef.current = pt;
+      eraseSmartColorStroke(pt, pt);
     }
   };
 
@@ -456,9 +622,14 @@ export default function EditorModal({ item, type, onClose, onSave, notify }) {
 
     const pt = screenToCanvas(e.clientX, e.clientY);
 
-    if (isPaintingRef.current && activeTool === 'eraser') {
-      eraseStroke(lastPaintPtRef.current || pt, pt);
-      lastPaintPtRef.current = pt;
+    if (isPaintingRef.current) {
+      if (activeTool === 'eraser') {
+        eraseStandardStroke(lastPaintPtRef.current || pt, pt);
+        lastPaintPtRef.current = pt;
+      } else if (activeTool === 'smart_eraser') {
+        eraseSmartColorStroke(lastPaintPtRef.current || pt, pt);
+        lastPaintPtRef.current = pt;
+      }
     } else if (activeTool === 'wand' && !spacePressed) {
       previewWandHover(pt.x, pt.y);
     }
@@ -474,26 +645,42 @@ export default function EditorModal({ item, type, onClose, onSave, notify }) {
     if (cropDragRef.current) cropDragRef.current = null;
   };
 
-  // Edge flood-fill background removal
-  const handleAutoRemoveBg = () => {
+  // Top sidebar actions: Auto-align & Trim
+  const handleStandardizeBust = async () => {
     const c = canvasRef.current;
-    if (!c) return;
-    floodFillRemoveBgCanvas(c, {
-      tolerance: wandTol,
-      smooth: wandSmooth,
-      targetHex: bgColor,
+    const oc = overlayCanvasRef.current;
+    if (!c || !oc) return;
+    setCropRect(null);
+    const stdUrl = await standardizePlayerPortrait(c.toDataURL('image/png'), {
+      removeBg: true,
+      autoBustCrop: true,
+      bgTolerance: wandTol,
     });
+    const img = await loadImage(stdUrl);
+    c.width = img.width;
+    c.height = img.height;
+    oc.width = img.width;
+    oc.height = img.height;
+    const ctx = c.getContext('2d');
+    ctx.clearRect(0, 0, c.width, c.height);
+    ctx.drawImage(img, 0, 0);
+    fitToScreen(c.width, c.height);
     pushHistory();
-    notify('Фон видалено ✓', 'ok');
+    notify('Портрет вирівняно по груди (1024×1024, без пустих країв) ✓', 'ok');
   };
 
-  // Trim transparent edges
   const handleAutoTrim = async () => {
     const c = canvasRef.current;
     const oc = overlayCanvasRef.current;
     if (!c || !oc) return;
-    const trimmedURL = await autoTrimDataURL(c.toDataURL('image/png'), 'transparent', type === 'logo');
+    setCropRect(null);
+    const trimmedURL = await autoTrimDataURL(
+      c.toDataURL('image/png'),
+      'transparent',
+      type === 'logo'
+    );
     const img = await loadImage(trimmedURL);
+    // Fit trimmed content cleanly into 1:1 square (or flush bottom for player!)
     const side = Math.max(img.width, img.height);
     c.width = side;
     c.height = side;
@@ -506,48 +693,60 @@ export default function EditorModal({ item, type, onClose, onSave, notify }) {
     ctx.drawImage(img, ox, oy);
     fitToScreen(side, side);
     pushHistory();
-    notify('Авто-підрізка 1:1 застосована ✓', 'ok');
+    notify('Пусті краї щільно підрізано (1:1) ✓', 'ok');
   };
 
-  // Standardize Player Portrait inside editor in 1 click
-  const handleStandardizeBust = async () => {
+  const handleAutoRemoveBg = () => {
     const c = canvasRef.current;
-    const oc = overlayCanvasRef.current;
-    if (!c || !oc) return;
-    const stdUrl = await standardizePlayerPortrait(c.toDataURL('image/png'), {
-      removeBg: true,
-      autoBustCrop: true,
+    if (!c) return;
+    floodFillRemoveBgCanvas(c, {
+      tolerance: wandTol,
+      smooth: wandSmooth,
+      targetHex: bgColor,
     });
-    const img = await loadImage(stdUrl);
-    c.width = img.width;
-    c.height = img.height;
-    oc.width = img.width;
-    oc.height = img.height;
-    const ctx = c.getContext('2d');
-    ctx.clearRect(0, 0, c.width, c.height);
-    ctx.drawImage(img, 0, 0);
-    fitToScreen(c.width, c.height);
     pushHistory();
-    notify('Портрет вирівняно під єдиний масштаб (по груди, без фону) ✓', 'ok');
+    notify('Фон з країв видалено ✓', 'ok');
   };
 
-  // Crop Tool Helpers
+  // PHOTOSHOP-STYLE CROP
+  // 1) Starts immediately at 100% of current canvas (or adapts from active cropRect center!)
   const initCrop = (aspect) => {
     const c = canvasRef.current;
     if (!c) return;
     setActiveTool('crop');
     setCropAspect(aspect);
-    let cw = c.width * 0.84;
-    let ch = c.height * 0.84;
-    if (aspect) {
-      if (cw / ch > aspect) cw = ch * aspect;
-      else ch = cw / aspect;
+
+    // Base reference frame: current active cropRect if already cropping, otherwise full 100% canvas!
+    const base = cropRect || { x: 0, y: 0, w: c.width, h: c.height };
+    const cx = base.x + base.w / 2;
+    const cy = base.y + base.h / 2;
+
+    if (!aspect) {
+      // Free crop starts at exact 100% current crop/canvas!
+      setCropRect({
+        x: Math.round(base.x),
+        y: Math.round(base.y),
+        w: Math.round(base.w),
+        h: Math.round(base.h),
+      });
+      return;
     }
+
+    let cw = base.w;
+    let ch = base.h;
+    if (cw / ch > aspect) {
+      cw = ch * aspect;
+    } else {
+      ch = cw / aspect;
+    }
+    cw = Math.round(cw);
+    ch = Math.round(ch);
+
     setCropRect({
-      x: Math.round((c.width - cw) / 2),
-      y: Math.round((c.height - ch) / 2),
-      w: Math.round(cw),
-      h: Math.round(ch),
+      x: Math.round(cx - cw / 2),
+      y: Math.round(cy - ch / 2),
+      w: cw,
+      h: ch,
     });
   };
 
@@ -562,82 +761,104 @@ export default function EditorModal({ item, type, onClose, onSave, notify }) {
     };
   };
 
+  // 2) Photoshop resize math: Alt pins center & squeezes symmetrically; Shift locks 1:1 in free mode!
   const handleCropDragMove = (e) => {
     const drag = cropDragRef.current;
     if (!drag) return;
     const dx = (e.clientX - drag.startX) / scale;
     const dy = (e.clientY - drag.startY) / scale;
-    let { x, y, w, h } = drag.orig;
+    const orig = drag.orig;
     const H = drag.handle;
 
     if (H === 'move') {
-      x += dx;
-      y += dy;
-    } else {
-      const hasR = H.includes('r');
-      const hasL = H.includes('l');
-      const hasB = H.includes('b');
-      const hasT = H.includes('t');
+      setCropRect({
+        x: Math.round(orig.x + dx),
+        y: Math.round(orig.y + dy),
+        w: orig.w,
+        h: orig.h,
+      });
+      return;
+    }
 
-      if (hasR) w = Math.max(24, drag.orig.w + dx);
-      if (hasL) {
-        w = Math.max(24, drag.orig.w - dx);
-        x = drag.orig.x + drag.orig.w - w;
-      }
-      if (!cropAspect) {
-        if (hasB) h = Math.max(24, drag.orig.h + dy);
-        if (hasT) {
-          h = Math.max(24, drag.orig.h - dy);
-          y = drag.orig.y + drag.orig.h - h;
-        }
-      } else {
-        if (hasL || hasR) {
-          h = w / cropAspect;
+    const isAlt = e.altKey || altPressed;
+    const effAspect = cropAspect || (e.shiftKey ? 1 : null);
+    const cx = orig.x + orig.w / 2;
+    const cy = orig.y + orig.h / 2;
+
+    const hasR = H.includes('r');
+    const hasL = H.includes('l');
+    const hasB = H.includes('b');
+    const hasT = H.includes('t');
+
+    let x = orig.x;
+    let y = orig.y;
+    let w = orig.w;
+    let h = orig.h;
+
+    if (isAlt) {
+      // PHOTOSHOP ALT-RESIZE: Fixed center (cx, cy), symmetric squeeze/expand on both sides!
+      if (hasR) w = Math.max(24, orig.w + dx * 2);
+      if (hasL) w = Math.max(24, orig.w - dx * 2);
+      if (hasB) h = Math.max(24, orig.h + dy * 2);
+      if (hasT) h = Math.max(24, orig.h - dy * 2);
+
+      if (effAspect) {
+        if ((hasL || hasR) && !(hasT || hasB)) {
+          h = w / effAspect;
+        } else if ((hasT || hasB) && !(hasL || hasR)) {
+          w = h * effAspect;
         } else {
-          if (hasB) h = Math.max(24, drag.orig.h + dy);
-          if (hasT) h = Math.max(24, drag.orig.h - dy);
-          w = h * cropAspect;
+          // Corner handle with Alt + Aspect
+          if (Math.abs(dx) >= Math.abs(dy)) h = w / effAspect;
+          else w = h * effAspect;
         }
-        if (hasT) y = drag.orig.y + drag.orig.h - h;
-        if (hasL) x = drag.orig.x + drag.orig.w - w;
+      }
+      x = cx - w / 2;
+      y = cy - h / 2;
+    } else {
+      // STANDARD PHOTOSHOP RESIZE: Opposite edge/corner stays pinned!
+      if (hasR) w = Math.max(24, orig.w + dx);
+      if (hasL) {
+        w = Math.max(24, orig.w - dx);
+        x = orig.x + orig.w - w;
+      }
+      if (hasB) h = Math.max(24, orig.h + dy);
+      if (hasT) {
+        h = Math.max(24, orig.h - dy);
+        y = orig.y + orig.h - h;
+      }
+
+      if (effAspect) {
+        if ((hasL || hasR) && !(hasT || hasB)) {
+          // Dragging left/right side handle with locked ratio centers vertically around cy
+          h = w / effAspect;
+          y = cy - h / 2;
+          if (hasL) x = orig.x + orig.w - w;
+        } else if ((hasT || hasB) && !(hasL || hasR)) {
+          // Dragging top/bottom side handle with locked ratio centers horizontally around cx
+          w = h * effAspect;
+          x = cx - w / 2;
+          if (hasT) y = orig.y + orig.h - h;
+        } else {
+          // Dragging corner with locked ratio pins opposite corner
+          h = w / effAspect;
+          if (hasT) y = orig.y + orig.h - h;
+          if (hasL) x = orig.x + orig.w - w;
+        }
       }
     }
+
     setCropRect({
       x: Math.round(x),
       y: Math.round(y),
-      w: Math.round(w),
-      h: Math.round(h),
+      w: Math.max(24, Math.round(w)),
+      h: Math.max(24, Math.round(h)),
     });
-  };
-
-  const applyCrop = () => {
-    const c = canvasRef.current;
-    const oc = overlayCanvasRef.current;
-    if (!c || !oc || !cropRect) return;
-    const { x, y, w, h } = cropRect;
-    const tmp = document.createElement('canvas');
-    tmp.width = Math.max(1, Math.round(w));
-    tmp.height = Math.max(1, Math.round(h));
-    tmp.getContext('2d').drawImage(c, Math.round(-x), Math.round(-y));
-
-    c.width = tmp.width;
-    c.height = tmp.height;
-    oc.width = tmp.width;
-    oc.height = tmp.height;
-    const ctx = c.getContext('2d');
-    ctx.clearRect(0, 0, c.width, c.height);
-    ctx.drawImage(tmp, 0, 0);
-
-    setCropRect(null);
-    setActiveTool(null);
-    fitToScreen(c.width, c.height);
-    pushHistory();
-    notify('Кадрування застосовано ✓', 'ok');
   };
 
   const handleSave = () => {
     if (cropRect) {
-      notify('Спочатку застосуйте або скасуйте активний кроп', 'err');
+      notify('Спочатку застосуйте (Enter) або скасуйте активний кроп', 'err');
       return;
     }
     const c = canvasRef.current;
@@ -653,13 +874,16 @@ export default function EditorModal({ item, type, onClose, onSave, notify }) {
       ? 'bg-[#111111]'
       : 'checker-bg';
 
+  const isBrushTool = activeTool === 'eraser' || activeTool === 'smart_eraser';
+  const showAltPipette = altPressed && isBrushTool;
+
   const workspaceCursor = isPanningRef.current
     ? 'grabbing'
-    : spacePressed || (!activeTool && !eyedropperActive)
+    : spacePressed || (!activeTool && !eyedropperTarget)
     ? 'grab'
-    : eyedropperActive || activeTool === 'wand'
+    : eyedropperTarget || activeTool === 'wand' || showAltPipette
     ? 'crosshair'
-    : activeTool === 'eraser'
+    : isBrushTool
     ? 'none'
     : 'default';
 
@@ -668,15 +892,15 @@ export default function EditorModal({ item, type, onClose, onSave, notify }) {
       className="fixed inset-0 z-50 bg-black/85 flex items-center justify-center p-2 sm:p-4"
       onMouseUp={onWrapMouseUp}
     >
-      <div className="w-full max-w-[1240px] h-[92vh] bg-surface border border-border rounded-xl flex flex-col overflow-hidden shadow-2xl">
+      <div className="w-full max-w-[1280px] h-[93vh] bg-surface border border-border rounded-xl flex flex-col overflow-hidden shadow-2xl">
         {/* TOP HEADER */}
         <div className="h-12 px-4 border-b border-border flex items-center gap-3 shrink-0 bg-surface">
-          <span className="font-bold text-sm text-txt">Редактор</span>
+          <span className="font-display font-bold text-sm text-txt">Редактор</span>
           <input
             type="text"
             value={fileName}
             onChange={(e) => setFileName(e.target.value)}
-            className="px-2 py-1 w-48 bg-surface-2 border border-border rounded text-xs font-mono text-txt focus:outline-none focus:border-accent"
+            className="px-2.5 py-1 w-48 bg-surface-2 border border-border rounded text-xs font-mono text-txt focus:outline-none focus:border-accent"
             placeholder="Назва файлу"
           />
 
@@ -713,7 +937,7 @@ export default function EditorModal({ item, type, onClose, onSave, notify }) {
           </button>
         </div>
 
-        {/* BODY: CANVAS + RIGHT SIDEBAR */}
+        {/* BODY */}
         <div className="flex-1 flex min-h-0 overflow-hidden">
           {/* CANVAS WORKSPACE */}
           <div
@@ -728,7 +952,7 @@ export default function EditorModal({ item, type, onClose, onSave, notify }) {
             style={{ cursor: workspaceCursor }}
             className={`flex-1 relative overflow-hidden select-none ${bgWorkspaceClass}`}
           >
-            {/* Transformed Canvas Layer */}
+            {/* Transformed Canvas */}
             <div
               style={{
                 position: 'absolute',
@@ -745,7 +969,7 @@ export default function EditorModal({ item, type, onClose, onSave, notify }) {
               />
             </div>
 
-            {/* Crop Interactive Box */}
+            {/* PHOTOSHOP CROP OVERLAY */}
             {cropRect && (
               <div
                 onMouseDown={(e) => startCropDrag(e, 'move')}
@@ -756,59 +980,61 @@ export default function EditorModal({ item, type, onClose, onSave, notify }) {
                   width: cropRect.w * scale,
                   height: cropRect.h * scale,
                 }}
-                className="border-2 border-accent shadow-[0_0_0_9999px_rgba(0,0,0,0.52)] cursor-move z-20"
+                className="border-2 border-accent shadow-[0_0_0_9999px_rgba(0,0,0,0.55)] cursor-move z-20"
               >
-                {/* 3x3 Rule of thirds grid + collarbone guide for players */}
+                {/* 3x3 Grid + Center Crosshair */}
                 <div className="absolute inset-0 pointer-events-none grid grid-cols-3 grid-rows-3">
                   {[...Array(9)].map((_, idx) => (
                     <div key={idx} className="border border-white/15" />
                   ))}
                 </div>
-                {type === 'player' && (
-                  <div
-                    className="absolute inset-x-0 border-t border-dashed border-accent/70 pointer-events-none flex justify-end pr-1"
-                    style={{ top: '6.5%' }}
-                  >
-                    <span className="text-[9px] font-mono text-accent bg-black/60 px-1 rounded">
-                      Маківка
-                    </span>
-                  </div>
-                )}
+                <div className="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 w-3 h-3 pointer-events-none">
+                  <div className="absolute inset-x-0 top-1/2 h-px bg-accent/80" />
+                  <div className="absolute inset-y-0 left-1/2 w-px bg-accent/80" />
+                </div>
 
-                {/* 8 Resize Handles */}
+                {/* 8 Photoshop Handles (corners + pill-bars on sides) */}
                 {[
-                  ['tl', '-top-1.5 -left-1.5 cursor-nwse-resize'],
-                  ['tr', '-top-1.5 -right-1.5 cursor-nesw-resize'],
-                  ['bl', '-bottom-1.5 -left-1.5 cursor-nesw-resize'],
-                  ['br', '-bottom-1.5 -right-1.5 cursor-nwse-resize'],
-                  ['t', '-top-1.5 left-1/2 -translate-x-1/2 cursor-ns-resize'],
-                  ['b', '-bottom-1.5 left-1/2 -translate-x-1/2 cursor-ns-resize'],
-                  ['l', 'top-1/2 -left-1.5 -translate-y-1/2 cursor-ew-resize'],
-                  ['r', 'top-1/2 -right-1.5 -translate-y-1/2 cursor-ew-resize'],
+                  ['tl', '-top-1.5 -left-1.5 w-3.5 h-3.5 cursor-nwse-resize'],
+                  ['tr', '-top-1.5 -right-1.5 w-3.5 h-3.5 cursor-nesw-resize'],
+                  ['bl', '-bottom-1.5 -left-1.5 w-3.5 h-3.5 cursor-nesw-resize'],
+                  ['br', '-bottom-1.5 -right-1.5 w-3.5 h-3.5 cursor-nwse-resize'],
+                  ['t', '-top-1.5 left-1/2 -translate-x-1/2 w-6 h-2.5 cursor-ns-resize'],
+                  ['b', '-bottom-1.5 left-1/2 -translate-x-1/2 w-6 h-2.5 cursor-ns-resize'],
+                  ['l', 'top-1/2 -left-1.5 -translate-y-1/2 w-2.5 h-6 cursor-ew-resize'],
+                  ['r', 'top-1/2 -right-1.5 -translate-y-1/2 w-2.5 h-6 cursor-ew-resize'],
                 ].map(([h, cls]) => (
                   <div
                     key={h}
                     onMouseDown={(e) => startCropDrag(e, h)}
-                    className={`absolute w-3 h-3 bg-accent border-2 border-white rounded-sm ${cls}`}
+                    className={`absolute bg-accent border-2 border-white rounded-sm shadow ${cls}`}
                   />
                 ))}
               </div>
             )}
 
-            {/* Real-size Eraser Brush Cursor */}
-            {activeTool === 'eraser' && cursorPos && !spacePressed && (
+            {/* Brush Cursor (shows color ring when in Smart Eraser) */}
+            {isBrushTool && cursorPos && !spacePressed && !showAltPipette && (
               <div
                 style={{
                   left: cursorPos.x,
                   top: cursorPos.y,
                   width: brushSize * scale,
                   height: brushSize * scale,
+                  borderColor: activeTool === 'smart_eraser' ? '#00e78a' : '#ffffff',
                 }}
-                className="pointer-events-none absolute -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-white shadow-[0_0_0_1px_rgba(0,0,0,0.8)] z-30"
-              />
+                className="pointer-events-none absolute -translate-x-1/2 -translate-y-1/2 rounded-full border-2 shadow-[0_0_0_1px_rgba(0,0,0,0.85)] z-30 flex items-center justify-center"
+              >
+                {activeTool === 'smart_eraser' && (
+                  <span
+                    style={{ backgroundColor: smartColor }}
+                    className="w-2 h-2 rounded-full border border-black/70"
+                  />
+                )}
+              </div>
             )}
 
-            {/* Floating Bottom-Left Zoom & Background Switcher */}
+            {/* Floating Zoom & Background Bar */}
             <div
               onMouseDown={(e) => e.stopPropagation()}
               className="absolute bottom-3 left-3 z-30 flex items-center gap-1.5 px-2.5 py-1.5 rounded-full bg-black/70 backdrop-blur-md border border-white/15 text-white"
@@ -816,7 +1042,6 @@ export default function EditorModal({ item, type, onClose, onSave, notify }) {
               <button
                 onClick={() => stepZoom(-1)}
                 className="w-6 h-6 rounded-full hover:bg-white/15 flex items-center justify-center"
-                title="Зменшити"
               >
                 <ZoomOut size={14} />
               </button>
@@ -826,7 +1051,6 @@ export default function EditorModal({ item, type, onClose, onSave, notify }) {
               <button
                 onClick={() => stepZoom(1)}
                 className="w-6 h-6 rounded-full hover:bg-white/15 flex items-center justify-center"
-                title="Збільшити"
               >
                 <ZoomIn size={14} />
               </button>
@@ -858,48 +1082,71 @@ export default function EditorModal({ item, type, onClose, onSave, notify }) {
               ))}
             </div>
 
-            {/* Subtle Hotkey Hint */}
-            <div className="absolute top-2.5 left-3 pointer-events-none text-[11px] font-mono text-white/60 bg-black/50 px-2.5 py-1 rounded backdrop-blur-sm">
-              Колесо: зум · Пробіл + миша: рух полотна · [ ] розмір гумки
+            {/* Dynamic Context Hotkey Hint */}
+            <div className="absolute top-2.5 left-3 pointer-events-none text-[11px] font-mono text-white/75 bg-black/60 px-2.5 py-1 rounded backdrop-blur-sm">
+              {activeTool === 'crop'
+                ? 'Alt + ручка: симетрично від центру · Shift: 1:1 · Enter: застосувати'
+                : activeTool === 'smart_eraser'
+                ? 'Alt + клік: взяти зразок кольору · [ ] розмір пензля'
+                : 'Колесо: зум · Пробіл + миша: рух · Alt + клік у гумці: розумне стирання кольору'}
             </div>
           </div>
 
-          {/* FOCUSED RIGHT SIDEBAR: Wand, Eraser, Crop, Auto-Bust/Trim */}
-          <div className="w-72 shrink-0 border-l border-border bg-surface flex flex-col overflow-y-auto">
-            {/* CORE TOOLS SELECTOR */}
-            <div className="p-4 border-b border-border">
-              <div className="text-[10px] font-bold tracking-wider uppercase text-txt-faint mb-2.5">
-                Основні інструменти
+          {/* RIGHT SIDEBAR */}
+          <div className="w-76 min-w-[296px] max-w-[296px] shrink-0 border-l border-border bg-surface flex flex-col overflow-y-auto">
+            {/* 1. AUTO-ALIGNMENT AT THE VERY TOP! */}
+            <div className="p-3.5 border-b border-border space-y-2 bg-surface-2/40">
+              <div className="font-display text-[10px] font-bold tracking-wider uppercase text-accent">
+                Авто-вирівнювання
               </div>
-              <div className="grid grid-cols-3 gap-1.5">
+
+              {type === 'player' && (
+                <button
+                  onClick={handleStandardizeBust}
+                  className="w-full h-9 px-3 rounded-lg bg-accent text-[#08090a] font-display font-bold text-xs flex items-center justify-center gap-1.5 hover:brightness-110 transition shadow-sm"
+                  title="Видаляє фон, прибирає зайвий торс та центрує по груди без пустих країв (1024×1024)"
+                >
+                  <Sparkles size={14} /> Вирівняти по груди (1:1)
+                </button>
+              )}
+
+              <div className="grid grid-cols-2 gap-1.5">
+                <button
+                  onClick={handleAutoTrim}
+                  className="h-8 px-2 rounded-lg bg-surface-2 border border-border text-txt-dim text-[11px] font-semibold flex items-center justify-center gap-1 hover:border-accent hover:text-accent transition"
+                  title="Щільно обрізає пусті краї без зайвих полів"
+                >
+                  <Crop size={12} /> Підрізати краї
+                </button>
+
+                <button
+                  onClick={handleAutoRemoveBg}
+                  className="h-8 px-2 rounded-lg bg-surface-2 border border-border text-txt-dim text-[11px] font-semibold flex items-center justify-center gap-1 hover:border-accent hover:text-accent transition"
+                  title="Видаляє фон заливкою від країв полотна"
+                >
+                  <Scissors size={12} /> Видалити фон
+                </button>
+              </div>
+            </div>
+
+            {/* 2. TOOLS SELECTOR (Wand, Eraser, Smart Eraser, Crop) */}
+            <div className="p-3.5 border-b border-border">
+              <div className="font-display text-[10px] font-bold tracking-wider uppercase text-txt-faint mb-2">
+                Інструменти
+              </div>
+              <div className="grid grid-cols-2 gap-1.5">
                 <button
                   onClick={() => {
                     setCropRect(null);
                     setActiveTool(activeTool === 'wand' ? null : 'wand');
                   }}
-                  className={`py-2 px-2 rounded border text-xs font-semibold flex flex-col items-center gap-1 transition ${
+                  className={`py-2 px-2.5 rounded-lg border text-xs font-semibold flex items-center gap-2 transition ${
                     activeTool === 'wand'
                       ? 'border-accent bg-accent/15 text-accent'
                       : 'border-border bg-surface-2 text-txt-dim hover:border-border-hi hover:text-txt'
                   }`}
                 >
-                  <Wand2 size={16} />
-                  Паличка
-                </button>
-
-                <button
-                  onClick={() => {
-                    setCropRect(null);
-                    setActiveTool(activeTool === 'eraser' ? null : 'eraser');
-                  }}
-                  className={`py-2 px-2 rounded border text-xs font-semibold flex flex-col items-center gap-1 transition ${
-                    activeTool === 'eraser'
-                      ? 'border-accent bg-accent/15 text-accent'
-                      : 'border-border bg-surface-2 text-txt-dim hover:border-border-hi hover:text-txt'
-                  }`}
-                >
-                  <Eraser size={16} />
-                  Гумка
+                  <Wand2 size={15} /> Паличка
                 </button>
 
                 <button
@@ -908,30 +1155,132 @@ export default function EditorModal({ item, type, onClose, onSave, notify }) {
                       setCropRect(null);
                       setActiveTool(null);
                     } else {
-                      initCrop(1);
+                      initCrop(null); // Starts at 100% of current canvas!
                     }
                   }}
-                  className={`py-2 px-2 rounded border text-xs font-semibold flex flex-col items-center gap-1 transition ${
+                  className={`py-2 px-2.5 rounded-lg border text-xs font-semibold flex items-center gap-2 transition ${
                     activeTool === 'crop'
                       ? 'border-accent bg-accent/15 text-accent'
                       : 'border-border bg-surface-2 text-txt-dim hover:border-border-hi hover:text-txt'
                   }`}
                 >
-                  <Crop size={16} />
-                  Кроп
+                  <Crop size={15} /> Кроп
+                </button>
+
+                <button
+                  onClick={() => {
+                    setCropRect(null);
+                    setActiveTool(activeTool === 'eraser' ? null : 'eraser');
+                  }}
+                  className={`py-2 px-2.5 rounded-lg border text-xs font-semibold flex items-center gap-2 transition ${
+                    activeTool === 'eraser'
+                      ? 'border-accent bg-accent/15 text-accent'
+                      : 'border-border bg-surface-2 text-txt-dim hover:border-border-hi hover:text-txt'
+                  }`}
+                >
+                  <Eraser size={15} /> Гумка
+                </button>
+
+                <button
+                  onClick={() => {
+                    setCropRect(null);
+                    setActiveTool(activeTool === 'smart_eraser' ? null : 'smart_eraser');
+                  }}
+                  className={`py-2 px-2.5 rounded-lg border text-xs font-semibold flex items-center gap-1.5 transition ${
+                    activeTool === 'smart_eraser'
+                      ? 'border-accent bg-accent/15 text-accent'
+                      : 'border-border bg-surface-2 text-txt-dim hover:border-border-hi hover:text-txt'
+                  }`}
+                  title="Alt + клік для вибору кольору — стирає тільки цей колір"
+                >
+                  <Pipette size={14} /> Розумна гумка
                 </button>
               </div>
             </div>
 
-            {/* MAGIC WAND & AUTO BG SETTINGS */}
-            <div className="p-4 border-b border-border space-y-3">
-              <div className="text-[10px] font-bold tracking-wider uppercase text-txt-faint">
+            {/* 3. SMART ERASER & BRUSH SETTINGS */}
+            <div className="p-3.5 border-b border-border space-y-2.5">
+              <div className="flex justify-between items-center">
+                <span className="font-display text-[10px] font-bold tracking-wider uppercase text-txt-faint">
+                  Гумка та Розумна ретуш
+                </span>
+                <span className="font-mono text-xs text-txt">{brushSize}px</span>
+              </div>
+              <input
+                type="range"
+                min="2"
+                max="180"
+                value={brushSize}
+                onChange={(e) => {
+                  setBrushSize(Number(e.target.value));
+                  if (activeTool !== 'eraser' && activeTool !== 'smart_eraser') {
+                    setActiveTool('eraser');
+                  }
+                }}
+                className="w-full"
+              />
+
+              {/* Smart Eraser Color & Tolerance */}
+              <div className="p-2.5 rounded-lg bg-surface-2 border border-border space-y-2">
+                <div className="flex items-center gap-2">
+                  <span className="text-[11px] text-txt-dim">Колір стирання:</span>
+                  <input
+                    type="color"
+                    value={smartColor}
+                    onChange={(e) => {
+                      setSmartColor(e.target.value);
+                      setActiveTool('smart_eraser');
+                    }}
+                    className="w-6 h-6 rounded border border-border bg-transparent cursor-pointer"
+                  />
+                  <span className="font-mono text-[11px] text-txt-dim">{smartColor}</span>
+                  <button
+                    onClick={() => {
+                      setActiveTool('smart_eraser');
+                      setEyedropperTarget(eyedropperTarget === 'smart' ? null : 'smart');
+                    }}
+                    className={`ml-auto px-2 py-1 rounded border text-[11px] flex items-center gap-1 transition ${
+                      eyedropperTarget === 'smart'
+                        ? 'border-accent text-accent bg-accent/10'
+                        : 'border-border bg-surface text-txt-dim hover:border-accent'
+                    }`}
+                  >
+                    <Pipette size={11} /> Alt+Клік
+                  </button>
+                </div>
+
+                <div className="space-y-1">
+                  <div className="flex justify-between text-[11px] text-txt-dim">
+                    <span>Допуск кольору гумки</span>
+                    <span className="font-mono text-txt">{smartTol}</span>
+                  </div>
+                  <input
+                    type="range"
+                    min="3"
+                    max="120"
+                    value={smartTol}
+                    onChange={(e) => {
+                      setSmartTol(Number(e.target.value));
+                      if (activeTool !== 'smart_eraser') setActiveTool('smart_eraser');
+                    }}
+                    className="w-full"
+                  />
+                </div>
+                <div className="text-[10px] text-txt-faint leading-snug">
+                  Затисніть <kbd className="px-1 bg-surface-3 rounded font-mono">Alt</kbd> + клікніть по фону/ореолу біля волосся — гумка стиратиме лише цей відтінок.
+                </div>
+              </div>
+            </div>
+
+            {/* 4. MAGIC WAND SETTINGS */}
+            <div className="p-3.5 border-b border-border space-y-2.5">
+              <div className="font-display text-[10px] font-bold tracking-wider uppercase text-txt-faint">
                 Чарівна паличка та Фон
               </div>
 
               <div className="space-y-1">
                 <div className="flex justify-between text-xs text-txt-dim">
-                  <span>Допуск кольору</span>
+                  <span>Допуск палички</span>
                   <span className="font-mono text-txt">{wandTol}</span>
                 </div>
                 <input
@@ -959,81 +1308,53 @@ export default function EditorModal({ item, type, onClose, onSave, notify }) {
                 />
               </div>
 
-              <label className="flex items-center gap-2 text-xs text-txt-dim cursor-pointer select-none pt-0.5">
+              <label className="flex items-center gap-2 text-xs text-txt-dim cursor-pointer select-none">
                 <input
                   type="checkbox"
                   checked={wandContiguous}
                   onChange={(e) => setWandContiguous(e.target.checked)}
                   className="accent-accent rounded"
                 />
-                <span>Тільки суміжні пікселі (заливка)</span>
+                <span>Тільки суміжні пікселі</span>
               </label>
 
-              <div className="pt-1 flex items-center gap-2">
-                <span className="text-xs text-txt-dim">Колір фону:</span>
+              <div className="flex items-center gap-2 pt-0.5">
+                <span className="text-xs text-txt-dim">Фон країв:</span>
                 <input
                   type="color"
                   value={bgColor}
                   onChange={(e) => setBgColor(e.target.value)}
-                  className="w-7 h-6 rounded border border-border bg-transparent cursor-pointer"
+                  className="w-6 h-6 rounded border border-border bg-transparent cursor-pointer"
                 />
                 <button
-                  onClick={() => setEyedropperActive(!eyedropperActive)}
+                  onClick={() => setEyedropperTarget(eyedropperTarget === 'bg' ? null : 'bg')}
                   className={`px-2 py-1 rounded border text-xs flex items-center gap-1 transition ml-auto ${
-                    eyedropperActive
+                    eyedropperTarget === 'bg'
                       ? 'border-accent text-accent bg-accent/10'
                       : 'border-border bg-surface-2 text-txt-dim hover:border-accent'
                   }`}
                 >
-                  <Pipette size={12} /> Піпетка
+                  <Pipette size={11} /> Піпетка
                 </button>
               </div>
-
-              <button
-                onClick={handleAutoRemoveBg}
-                className="w-full h-9 rounded bg-accent text-[#08090a] font-bold text-xs uppercase tracking-wider flex items-center justify-center gap-1.5 hover:brightness-110 transition"
-              >
-                <Scissors size={14} /> Видалити фон з країв
-              </button>
             </div>
 
-            {/* ERASER OPTIONS */}
-            <div className="p-4 border-b border-border space-y-2.5">
-              <div className="flex justify-between items-center">
-                <span className="text-[10px] font-bold tracking-wider uppercase text-txt-faint">
-                  Розмір гумки
-                </span>
-                <span className="font-mono text-xs text-txt">{brushSize}px</span>
-              </div>
-              <input
-                type="range"
-                min="2"
-                max="150"
-                value={brushSize}
-                onChange={(e) => {
-                  setBrushSize(Number(e.target.value));
-                  if (activeTool !== 'eraser') setActiveTool('eraser');
-                }}
-                className="w-full"
-              />
-            </div>
-
-            {/* CROP PRESETS */}
-            <div className="p-4 border-b border-border space-y-2.5">
-              <div className="text-[10px] font-bold tracking-wider uppercase text-txt-faint">
-                Пропорції кадрування
+            {/* 5. CROP PRESETS (PHOTOSHOP BEHAVIOR) */}
+            <div className="p-3.5 space-y-2.5">
+              <div className="font-display text-[10px] font-bold tracking-wider uppercase text-txt-faint">
+                Кадрування (як у Photoshop)
               </div>
               <div className="grid grid-cols-2 gap-1.5">
                 {[
+                  ['Вільне (100%)', null],
                   ['1 : 1', 1],
-                  ['Вільне', null],
                   ['4 : 5', 4 / 5],
                   ['2 : 1', 2],
                 ].map(([lbl, asp]) => (
                   <button
                     key={lbl}
                     onClick={() => initCrop(asp)}
-                    className={`h-8 rounded border text-xs font-semibold transition ${
+                    className={`h-8 rounded-lg border text-xs font-semibold transition ${
                       activeTool === 'crop' && cropAspect === asp
                         ? 'border-accent bg-accent/15 text-accent'
                         : 'border-border bg-surface-2 text-txt-dim hover:border-accent hover:text-accent'
@@ -1043,54 +1364,35 @@ export default function EditorModal({ item, type, onClose, onSave, notify }) {
                   </button>
                 ))}
               </div>
+              <div className="text-[10px] text-txt-faint leading-snug">
+                Тягніть правий/лівий край з <kbd className="px-1 bg-surface-3 rounded font-mono">Alt</kbd> — центр фіксується і краї стискаються симетрично.
+              </div>
 
               {cropRect && (
-                <div className="pt-2 flex flex-col gap-1.5">
+                <div className="pt-1 flex flex-col gap-1.5">
                   <div className="text-[11px] font-mono text-accent flex justify-between">
-                    <span>Розмір кропу:</span>
-                    <span>{cropRect.w} × {cropRect.h}px</span>
+                    <span>Кроп:</span>
+                    <span>
+                      {cropRect.w} × {cropRect.h}px
+                    </span>
                   </div>
                   <button
                     onClick={applyCrop}
-                    className="w-full h-8 rounded bg-accent text-[#08090a] font-bold text-xs flex items-center justify-center gap-1 hover:brightness-110 transition"
+                    className="w-full h-8 rounded-lg bg-accent text-[#08090a] font-display font-bold text-xs flex items-center justify-center gap-1 hover:brightness-110 transition"
                   >
-                    <Check size={14} /> Застосувати кроп
+                    <Check size={14} /> Застосувати кроп (Enter)
                   </button>
                   <button
                     onClick={() => {
                       setCropRect(null);
                       setActiveTool(null);
                     }}
-                    className="w-full h-7 rounded bg-surface-3 border border-border text-txt-dim text-xs hover:text-txt transition"
+                    className="w-full h-7 rounded-lg bg-surface-3 border border-border text-txt-dim text-xs hover:text-txt transition"
                   >
-                    Скасувати кроп
+                    Скасувати
                   </button>
                 </div>
               )}
-            </div>
-
-            {/* SMART AUTO-ALIGN / TRIM */}
-            <div className="p-4 space-y-2">
-              <div className="text-[10px] font-bold tracking-wider uppercase text-txt-faint">
-                Авто-вирівнювання
-              </div>
-
-              {type === 'player' && (
-                <button
-                  onClick={handleStandardizeBust}
-                  className="w-full py-2 px-3 rounded bg-accent/15 border border-accent/50 text-accent font-semibold text-xs flex items-center justify-center gap-1.5 hover:bg-accent/25 transition"
-                  title="Прибирає фон та обрізає портрет по груди до єдиного масштабу 1024×1024"
-                >
-                  <Sparkles size={14} /> Вирівняти портрет (по груди)
-                </button>
-              )}
-
-              <button
-                onClick={handleAutoTrim}
-                className="w-full h-8 rounded bg-surface-2 border border-border text-txt-dim text-xs font-semibold flex items-center justify-center gap-1.5 hover:border-accent hover:text-accent transition"
-              >
-                <Crop size={13} /> Підрізати пусті краї (1:1)
-              </button>
             </div>
           </div>
         </div>
@@ -1099,7 +1401,7 @@ export default function EditorModal({ item, type, onClose, onSave, notify }) {
         <div className="h-13 px-4 py-2.5 border-t border-border flex items-center gap-2.5 shrink-0 bg-surface">
           <button
             onClick={handleReset}
-            className="h-9 px-3.5 rounded bg-surface-2 border border-border text-xs font-semibold text-txt-dim flex items-center gap-1.5 hover:border-border-hi hover:text-txt transition"
+            className="h-9 px-3.5 rounded-lg bg-surface-2 border border-border text-xs font-semibold text-txt-dim flex items-center gap-1.5 hover:border-border-hi hover:text-txt transition"
           >
             <RotateCcw size={14} /> Скинути все
           </button>
@@ -1108,16 +1410,16 @@ export default function EditorModal({ item, type, onClose, onSave, notify }) {
 
           <button
             onClick={onClose}
-            className="h-9 px-4 rounded bg-surface-2 border border-border text-xs font-semibold text-txt-dim hover:text-txt transition"
+            className="h-9 px-4 rounded-lg bg-surface-2 border border-border text-xs font-semibold text-txt-dim hover:text-txt transition"
           >
             Закрити
           </button>
           <button
             onClick={handleSave}
             disabled={!!cropRect}
-            className="h-9 px-5 rounded bg-accent text-[#08090a] text-xs font-bold flex items-center gap-1.5 hover:brightness-110 disabled:opacity-40 transition"
+            className="h-9 px-5 rounded-lg bg-accent text-[#08090a] font-display text-xs font-bold flex items-center gap-1.5 hover:brightness-110 disabled:opacity-40 transition"
           >
-            <Check size={15} /> Зберегти в чергу
+            <Check size={15} /> Зберегти
           </button>
         </div>
       </div>

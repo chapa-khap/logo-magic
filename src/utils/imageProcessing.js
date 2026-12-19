@@ -1,4 +1,3 @@
-// Load an image from URL or DataURL
 export function loadImage(src) {
   return new Promise((resolve, reject) => {
     const img = new Image();
@@ -7,6 +6,72 @@ export function loadImage(src) {
     img.onerror = () => reject(new Error('Не вдалося завантажити зображення'));
     img.src = src;
   });
+}
+
+/**
+ * Removes isolated tiny dust/speckle islands on a transparent canvas
+ * so stray 1-30px artifacts near corners never break auto-crop or leave empty margins.
+ */
+export function removeSmallAlphaIslands(canvas, minAreaRatio = 0.002) {
+  const w = canvas.width;
+  const h = canvas.height;
+  const ctx = canvas.getContext('2d');
+  const imgData = ctx.getImageData(0, 0, w, h);
+  const d = imgData.data;
+  const total = w * h;
+
+  const visited = new Uint8Array(total);
+  const labels = new Int32Array(total);
+  const compSizes = [0];
+  const queue = new Int32Array(total);
+  let compId = 0;
+  let maxCompSize = 0;
+
+  for (let i = 0; i < total; i++) {
+    if (!visited[i] && d[i * 4 + 3] > 28) {
+      compId++;
+      let head = 0, tail = 0;
+      queue[tail++] = i;
+      visited[i] = 1;
+      labels[i] = compId;
+      let size = 0;
+
+      while (head < tail) {
+        const cur = queue[head++];
+        size++;
+        const x0 = cur % w;
+        const nbs = [cur - 1, cur + 1, cur - w, cur + w];
+        for (let k = 0; k < 4; k++) {
+          const n = nbs[k];
+          if (n < 0 || n >= total) continue;
+          if (Math.abs((n % w) - x0) > 1) continue;
+          if (!visited[n] && d[n * 4 + 3] > 28) {
+            visited[n] = 1;
+            labels[n] = compId;
+            queue[tail++] = n;
+          }
+        }
+      }
+      compSizes.push(size);
+      if (size > maxCompSize) maxCompSize = size;
+    }
+  }
+
+  if (maxCompSize === 0) return canvas;
+  const minKeep = Math.max(25, Math.round(maxCompSize * minAreaRatio));
+
+  for (let i = 0; i < total; i++) {
+    const lid = labels[i];
+    if (lid === 0) {
+      // Also zero out ultra-faint ghost alpha (< 18) so margins are crystal clean
+      if (d[i * 4 + 3] < 18) d[i * 4 + 3] = 0;
+    } else if (compSizes[lid] < minKeep) {
+      d[i * 4 + 3] = 0;
+    }
+  }
+
+  ctx.putImageData(imgData, 0, 0);
+  return canvas;
 }
 
 // Flood-fill background removal from edges with smoothing
@@ -23,11 +88,11 @@ export function floodFillRemoveBgCanvas(canvas, { tolerance = 38, smooth = 2, ta
     sg = parseInt(targetHex.slice(3, 5), 16);
     sb = parseInt(targetHex.slice(5, 7), 16);
   } else {
-    // Sample corners and top/side edges (avoid bottom center where athlete chest sits!)
+    // Sample top corners and upper side edges (avoid bottom center where athlete chest sits)
     const pts = [
       [0, 0], [w - 1, 0], [w >> 1, 0],
+      [0, Math.min(h - 1, h >> 3)], [w - 1, Math.min(h - 1, h >> 3)],
       [0, h >> 2], [w - 1, h >> 2],
-      [0, h >> 1], [w - 1, h >> 1]
     ];
     let rSum = 0, gSum = 0, bSum = 0, count = 0;
     for (const [px, py] of pts) {
@@ -53,7 +118,6 @@ export function floodFillRemoveBgCanvas(canvas, { tolerance = 38, smooth = 2, ta
   const queue = new Int32Array(w * h);
   let qHead = 0, qTail = 0;
 
-  // Seed top, left, right edges, and bottom corners
   for (let x = 0; x < w; x++) {
     if (!mask[x] && dist(x * 4) <= tolerance) { mask[x] = 1; queue[qTail++] = x; }
   }
@@ -108,10 +172,11 @@ export function floodFillRemoveBgCanvas(canvas, { tolerance = 38, smooth = 2, ta
   }
 
   ctx.putImageData(imgData, 0, 0);
+  removeSmallAlphaIslands(canvas, 0.002);
   return canvas;
 }
 
-// Browser BG removal for Logos (file -> trimmed PNG dataURL)
+// Browser BG removal for Logos
 export async function browserRemoveBgFile(file) {
   const url = URL.createObjectURL(file);
   try {
@@ -127,7 +192,10 @@ export async function browserRemoveBgFile(file) {
   }
 }
 
-// Auto-trim transparent or white borders
+/**
+ * Noise-resistant tight trim of empty transparent (or uniform white) borders.
+ * When isPlayer=true, keeps bottom flush (0px bottom padding) and eliminates stray dust!
+ */
 export async function autoTrimDataURL(dataURL, mode = 'transparent', padBottom = false) {
   const img = await loadImage(dataURL);
   const c = document.createElement('canvas');
@@ -135,33 +203,57 @@ export async function autoTrimDataURL(dataURL, mode = 'transparent', padBottom =
   c.height = img.height;
   const ctx = c.getContext('2d');
   ctx.drawImage(img, 0, 0);
+
+  // Clean isolated tiny alpha islands first if transparent
+  if (mode === 'transparent') {
+    removeSmallAlphaIslands(c, 0.0015);
+  }
+
   const d = ctx.getImageData(0, 0, c.width, c.height).data;
   const w = c.width, h = c.height;
 
-  const isBG = (x, y) => {
+  // Check if canvas actually has transparency; if completely opaque, also trim pure white borders
+  let hasTransparency = false;
+  for (let i = 3; i < d.length; i += 16) {
+    if (d[i] < 200) { hasTransparency = true; break; }
+  }
+  const effectiveMode = (mode === 'transparent' && !hasTransparency) ? 'white' : mode;
+
+  const isFG = (x, y) => {
     const i = (y * w + x) * 4;
-    if (mode === 'transparent') return d[i + 3] < 12;
-    return d[i] > 242 && d[i + 1] > 242 && d[i + 2] > 242 && d[i + 3] > 200;
+    if (effectiveMode === 'transparent') return d[i + 3] > 32;
+    return !(d[i] > 244 && d[i + 1] > 244 && d[i + 2] > 244) && d[i + 3] > 32;
   };
 
   let minX = w, maxX = 0, minY = h, maxY = 0;
   for (let y = 0; y < h; y++) {
+    let rowCount = 0;
+    let rMin = w, rMax = 0;
     for (let x = 0; x < w; x++) {
-      if (!isBG(x, y)) {
-        if (x < minX) minX = x;
-        if (x > maxX) maxX = x;
-        if (y < minY) minY = y;
-        if (y > maxY) maxY = y;
+      if (isFG(x, y)) {
+        rowCount++;
+        if (x < rMin) rMin = x;
+        if (x > rMax) rMax = x;
       }
     }
+    // Require at least 2 pixels in row so 1px dust never creates huge empty space
+    if (rowCount >= 2) {
+      if (y < minY) minY = y;
+      if (y > maxY) maxY = y;
+      if (rMin < minX) minX = rMin;
+      if (rMax > maxX) maxX = rMax;
+    }
   }
+
   if (maxX <= minX || maxY <= minY || (maxX - minX < 10) || (maxY - minY < 10)) return dataURL;
 
   const pad = 4;
   const tx = Math.max(0, minX - pad);
   const ty = Math.max(0, minY - pad);
   const tw = Math.min(w - tx, maxX - minX + 1 + pad * 2);
-  const th = Math.min(h - ty, maxY - minY + 1 + pad + (padBottom ? pad : 0));
+  const th = padBottom
+    ? Math.min(h - ty, maxY - ty + 1 + pad)
+    : Math.min(h - ty, maxY - ty + 1);
 
   const out = document.createElement('canvas');
   out.width = tw;
@@ -171,23 +263,30 @@ export async function autoTrimDataURL(dataURL, mode = 'transparent', padBottom =
 }
 
 /**
- * STANDARDIZE PLAYER PORTRAIT (1024x1024, Transparent BG, Uniform Bust Scale!)
- * Solves two AI issues automatically:
- * 1. Removes white/light background around the athlete so all portraits have clean alpha.
- * 2. Detects head top, head width (crown to neck), and shoulders silhouette.
- *    If Gemini generated a torso/waist-up shot instead of collarbone-up, it automatically
- *    crops off the lower torso and scales the athlete so head & shoulders match a uniform template!
+ * STANDARDIZE PLAYER PORTRAIT (1024x1024, Clean BG removal, Tight Uniform Bust Scale!)
+ * Works both on Gemini AI outputs AND on raw player photos without AI!
  */
-export async function standardizePlayerPortrait(dataURL, { removeBg = true, autoBustCrop = true } = {}) {
+export async function standardizePlayerPortrait(
+  dataURL,
+  { removeBg = true, autoBustCrop = true, bgTolerance = 38 } = {}
+) {
   const img = await loadImage(dataURL);
   const c = document.createElement('canvas');
-  c.width = img.width;
-  c.height = img.height;
+  c.width = img.naturalWidth || img.width;
+  c.height = img.naturalHeight || img.height;
   const ctx = c.getContext('2d');
-  ctx.drawImage(img, 0, 0);
+  ctx.drawImage(img, 0, 0, c.width, c.height);
 
-  if (removeBg) {
-    floodFillRemoveBgCanvas(c, { tolerance: 36, smooth: 2 });
+  // Detect if image is already a transparent PNG
+  const rawD = ctx.getImageData(0, 0, c.width, c.height).data;
+  let alreadyTransparentCorners =
+    rawD[3] < 20 &&
+    rawD[(c.width - 1) * 4 + 3] < 20;
+
+  if (removeBg && !alreadyTransparentCorners) {
+    floodFillRemoveBgCanvas(c, { tolerance: bgTolerance, smooth: 2 });
+  } else if (alreadyTransparentCorners) {
+    removeSmallAlphaIslands(c, 0.002);
   }
 
   if (!autoBustCrop) {
@@ -197,88 +296,99 @@ export async function standardizePlayerPortrait(dataURL, { removeBg = true, auto
   const w = c.width, h = c.height;
   const d = ctx.getImageData(0, 0, w, h).data;
 
-  // Compute row-by-row horizontal span of non-transparent (or non-white) pixels
+  // Check whether background is transparent now
+  let hasAlphaBg = d[3] < 40 || d[(w - 1) * 4 + 3] < 40;
+
   const rowMinX = new Int32Array(h).fill(w);
   const rowMaxX = new Int32Array(h).fill(-1);
   let topY = -1, bottomY = -1;
 
   for (let y = 0; y < h; y++) {
+    let count = 0;
+    let rMin = w, rMax = -1;
     for (let x = 0; x < w; x++) {
       const i = (y * w + x) * 4;
-      const isFg = removeBg ? d[i + 3] > 25 : !(d[i] > 244 && d[i + 1] > 244 && d[i + 2] > 244);
+      const isFg = hasAlphaBg
+        ? d[i + 3] > 38
+        : !(d[i] > 243 && d[i + 1] > 243 && d[i + 2] > 243) && d[i + 3] > 38;
       if (isFg) {
-        if (x < rowMinX[y]) rowMinX[y] = x;
-        if (x > rowMaxX[y]) rowMaxX[y] = x;
+        count++;
+        if (x < rMin) rMin = x;
+        if (x > rMax) rMax = x;
       }
     }
-    if (rowMaxX[y] >= rowMinX[y]) {
+    // Ignore 1-2px noise lines
+    if (count >= 3 && rMax >= rMin) {
+      rowMinX[y] = rMin;
+      rowMaxX[y] = rMax;
       if (topY === -1) topY = y;
       bottomY = y;
     }
   }
 
-  if (topY === -1 || bottomY - topY < 40) {
+  if (topY === -1 || bottomY - topY < 32) {
     return c.toDataURL('image/png');
   }
 
   const subjH = bottomY - topY + 1;
-
-  // Analyze width profile from topY downwards to estimate head width
-  // Head typically occupies the top 12%..38% of a bust, or 10%..25% of a half-body shot.
-  // Look for the local maximum width in the upper segment before shoulders widen sharply.
   const widths = new Int32Array(h);
   for (let y = topY; y <= bottomY; y++) {
     widths[y] = rowMaxX[y] >= rowMinX[y] ? (rowMaxX[y] - rowMinX[y] + 1) : 0;
   }
 
-  // Find head width by scanning downwards from topY:
-  // Head widens quickly to temples/ears, stays ~constant, then either narrows slightly at neck or jumps 1.8x+ at shoulders.
-  let headWidth = 0;
-  let shoulderStartY = -1;
-  const maxScanY = Math.min(bottomY, topY + Math.round(subjH * 0.65));
-
-  // Measure characteristic width in the upper head zone (topY + 8% to 22% of canvas height)
-  const sampleStart = Math.min(bottomY, topY + Math.max(8, Math.round(subjH * 0.08)));
-  const sampleEnd = Math.min(bottomY, topY + Math.max(20, Math.round(subjH * 0.24)));
-  let sumHeadW = 0, cntHeadW = 0, sumCenterX = 0;
-
-  for (let y = sampleStart; y <= sampleEnd; y++) {
-    if (widths[y] > 0) {
-      sumHeadW += widths[y];
-      sumCenterX += (rowMinX[y] + rowMaxX[y]) / 2;
-      cntHeadW++;
+  // Measure head width & horizontal head center in upper head zone
+  // For full-body or half-body photos, head is smaller fraction of subjH; scan from topY downwards dynamically!
+  // First find initial width growth (top of skull -> temples/ears)
+  let peakHeadW = 0;
+  const earlyLimit = Math.min(bottomY, topY + Math.max(24, Math.round(subjH * 0.25)));
+  for (let y = topY; y <= earlyLimit; y++) {
+    if (widths[y] > peakHeadW) {
+      // Stop updating if shoulders already started flaring abruptly (>1.65x previous stable head width)
+      if (peakHeadW > w * 0.08 && widths[y] > peakHeadW * 1.42) break;
+      peakHeadW = widths[y];
     }
   }
-  headWidth = cntHeadW > 0 ? sumHeadW / cntHeadW : w * 0.3;
-  const headCenterX = cntHeadW > 0 ? sumCenterX / cntHeadW : w / 2;
 
-  // Detect where shoulders expand (> 1.45 * headWidth)
-  for (let y = sampleStart; y <= maxScanY; y++) {
-    if (widths[y] > headWidth * 1.48) {
+  // Refine headWidth & headCenterX around rows where width is 65%..105% of peakHeadW near top
+  let sumHeadW = 0, sumCenterX = 0, cntHead = 0;
+  let headBottomSearchEnd = Math.min(bottomY, topY + Math.round(peakHeadW * 1.45));
+  for (let y = topY + 4; y <= headBottomSearchEnd; y++) {
+    if (widths[y] >= peakHeadW * 0.65 && widths[y] <= peakHeadW * 1.15) {
+      sumHeadW += widths[y];
+      sumCenterX += (rowMinX[y] + rowMaxX[y]) / 2;
+      cntHead++;
+    }
+  }
+
+  const headWidth = cntHead > 0 ? sumHeadW / cntHead : (peakHeadW || w * 0.28);
+  const headCenterX = cntHead > 0 ? sumCenterX / cntHead : w / 2;
+
+  // Find shoulder flare below head crown
+  let shoulderStartY = -1;
+  const maxShoulderScan = Math.min(bottomY, topY + Math.round(headWidth * 2.2));
+  for (let y = topY + Math.round(headWidth * 0.65); y <= maxShoulderScan; y++) {
+    if (widths[y] > headWidth * 1.42) {
       shoulderStartY = y;
       break;
     }
   }
 
-  // Determine ideal cut height from top of head:
-  // Standard head-to-collarbone bust height is ~2.15 * headWidth (or ~1.55 * (shoulderStartY - topY)).
+  // Ideal head-to-chest bust height (~2.05 * headWidth, or ~1.52 * headAndNeckH)
   let targetBustH;
-  if (shoulderStartY !== -1 && (shoulderStartY - topY) > headWidth * 0.7) {
+  if (shoulderStartY !== -1 && (shoulderStartY - topY) > headWidth * 0.65) {
     const headAndNeckH = shoulderStartY - topY;
-    targetBustH = Math.round(headAndNeckH * 1.58);
+    targetBustH = Math.round(headAndNeckH * 1.54);
   } else {
-    targetBustH = Math.round(headWidth * 2.15);
+    targetBustH = Math.round(headWidth * 2.08);
   }
 
-  // Clamp targetBustH so we never cut higher than actual content if it's already a tight bust,
-  // unless it's clearly a long torso shot (subjH > targetBustH * 1.12).
-  const cutBottomY = (subjH > targetBustH * 1.10)
+  const cutBottomY = (subjH > targetBustH * 1.08)
     ? Math.min(bottomY, topY + targetBustH)
     : bottomY;
 
   const finalSubjH = cutBottomY - topY + 1;
 
-  // Compute horizontal bounds within [topY .. cutBottomY]
+  // Tight horizontal bounds strictly within the kept bust [topY .. cutBottomY]
   let minX = w, maxX = 0;
   for (let y = topY; y <= cutBottomY; y++) {
     if (rowMaxX[y] >= rowMinX[y]) {
@@ -286,23 +396,17 @@ export async function standardizePlayerPortrait(dataURL, { removeBg = true, auto
       if (rowMaxX[y] > maxX) maxX = rowMaxX[y];
     }
   }
+  const subjW = Math.max(16, maxX - minX + 1);
 
-  // Output standardized 1024x1024 square portrait:
-  // Top headroom = 6% (62px), athlete fills remaining 94% height (962px) flush to bottom edge!
+  // Render into standardized 1024x1024 canvas with tight headroom (26px ~ 2.5%) & flush bottom!
   const OUT = 1024;
-  const TOP_PAD = 64;
-  const availH = OUT - TOP_PAD; // 960px
+  const TOP_PAD = 26;
+  const availH = OUT - TOP_PAD; // 998px
 
   const scaleByH = availH / finalSubjH;
-  const subjW = maxX - minX + 1;
-  // Also prevent extreme shoulder clipping on ultra-wide shoulders (keep within 96% width)
-  const scaleByW = (OUT * 0.96) / subjW;
+  const scaleByW = (OUT * 0.97) / subjW;
   const scale = Math.min(scaleByH, scaleByW);
 
-  const drawW = Math.round(c.width * scale);
-  const drawH = Math.round(c.height * scale);
-
-  // Align athlete bottom (cutBottomY) flush to bottom of 1024x1024 canvas, centered on headCenterX (clamped)
   const out = document.createElement('canvas');
   out.width = OUT;
   out.height = OUT;
@@ -310,13 +414,30 @@ export async function standardizePlayerPortrait(dataURL, { removeBg = true, auto
   octx.imageSmoothingEnabled = true;
   octx.imageSmoothingQuality = 'high';
 
-  const dy = OUT - Math.round((cutBottomY + 1) * scale);
-  let dx = Math.round(OUT / 2 - headCenterX * scale);
+  // Flush to bottom edge (OUT), cropped strictly from topY..cutBottomY so nothing above topY or below cutBottomY leaks!
+  const destSubjW = Math.round(subjW * scale);
+  const destSubjH = Math.round(finalSubjH * scale);
 
-  // Keep shoulders reasonably centered if head was slightly tilted
   const bodyCenterX = (minX + maxX) / 2;
-  dx = Math.round(OUT / 2 - (headCenterX * 0.6 + bodyCenterX * 0.4) * scale);
+  const anchorX = headCenterX * 0.65 + bodyCenterX * 0.35;
+  // Position horizontally so anchorX lands at OUT / 2, clamped so content stays neatly inside frame
+  let dx = Math.round(OUT / 2 - (anchorX - minX) * scale);
+  if (destSubjW <= OUT) {
+    dx = Math.max(8, Math.min(OUT - destSubjW - 8, dx));
+  }
+  const dy = OUT - destSubjH;
 
-  octx.drawImage(c, 0, 0, c.width, cutBottomY + 1, dx, dy, drawW, Math.round((cutBottomY + 1) * scale));
+  octx.drawImage(
+    c,
+    minX,
+    topY,
+    subjW,
+    finalSubjH,
+    dx,
+    dy,
+    destSubjW,
+    destSubjH
+  );
+
   return out.toDataURL('image/png');
 }

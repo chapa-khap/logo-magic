@@ -9,6 +9,14 @@ export const fileToB64 = (file) =>
     reader.readAsDataURL(file);
   });
 
+export const fileToDataURL = (file) =>
+  new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = (e) => resolve(e.target.result);
+    reader.onerror = () => reject(new Error('Не вдалося прочитати файл'));
+    reader.readAsDataURL(file);
+  });
+
 export async function callGeminiImage({ apiKey, b64, mimeType, prompt, model = 'gemini-2.5-flash-image' }) {
   if (!apiKey) throw new Error('Встановіть Gemini API ключ у шапці сайту');
   const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${apiKey}`;

@@ -1,14 +1,12 @@
 import React, { useEffect, useState } from 'react';
-import { Download, Edit3, Play, Trash2, Users } from 'lucide-react';
+import { Download, Edit3, Play, Trash2 } from 'lucide-react';
 
 export default function QueueCard({
   item,
-  type,
   onProcess,
   onEdit,
   onDownload,
   onRemove,
-  onSendToMatchup,
 }) {
   const [previewSrc, setPreviewSrc] = useState(item.result || '');
 
@@ -52,7 +50,7 @@ export default function QueueCard({
         )}
       </div>
 
-      <div className="p-3 flex flex-col gap-2 flex-1">
+      <div className="p-2.5 flex flex-col gap-2 flex-1">
         <div className="text-xs font-medium text-txt-dim truncate" title={item.name}>
           {item.name}
         </div>
@@ -77,7 +75,6 @@ export default function QueueCard({
               onClick={() => onEdit(item)}
               disabled={item.status === 'processing'}
               className="h-7 px-2 rounded bg-surface-2 border border-border text-txt-dim text-xs font-medium flex items-center justify-center gap-1 hover:border-accent hover:text-accent disabled:opacity-40 transition"
-              title="Відкрити редактор"
             >
               <Edit3 size={12} /> Редактор
             </button>
@@ -86,33 +83,18 @@ export default function QueueCard({
               onClick={() => onProcess(item.id)}
               disabled={item.status === 'processing'}
               className="h-7 px-2 rounded bg-surface-2 border border-border text-txt-dim text-xs font-medium flex items-center justify-center gap-1 hover:border-accent hover:text-accent disabled:opacity-40 transition"
-              title="Обробити файл"
             >
               <Play size={12} /> {item.status === 'done' ? 'Ще раз' : 'Обробити'}
             </button>
           </div>
 
-          <div className="flex gap-1.5">
-            {type === 'player' && onSendToMatchup && (
-              <button
-                onClick={() => onSendToMatchup(item)}
-                disabled={item.status === 'processing'}
-                className="flex-1 h-7 px-2 rounded bg-surface-2 border border-border text-txt-dim text-[11px] font-medium flex items-center justify-center gap-1 hover:border-accent hover:text-accent transition"
-                title="Передати у вкладку Пара гравців"
-              >
-                <Users size={12} /> У пару
-              </button>
-            )}
-            <button
-              onClick={() => onRemove(item.id)}
-              disabled={item.status === 'processing'}
-              className="h-7 px-2.5 rounded bg-surface-2 border border-error/40 text-error/80 text-xs flex items-center justify-center gap-1 hover:bg-error/10 hover:text-error disabled:opacity-40 transition ml-auto w-full"
-              style={type === 'player' ? { width: 'auto' } : {}}
-              title="Видалити з черги"
-            >
-              <Trash2 size={12} /> {type !== 'player' && 'Видалити'}
-            </button>
-          </div>
+          <button
+            onClick={() => onRemove(item.id)}
+            disabled={item.status === 'processing'}
+            className="h-7 px-2.5 rounded bg-surface-2 border border-error/40 text-error/80 text-xs flex items-center justify-center gap-1 hover:bg-error/10 hover:text-error disabled:opacity-40 transition w-full"
+          >
+            <Trash2 size={12} /> Видалити
+          </button>
         </div>
       </div>
     </div>

@@ -30,8 +30,8 @@ export default function LogoTab({
     <div className="space-y-6">
       <div className="grid grid-cols-1 lg:grid-cols-[1fr_340px] gap-4 items-start">
         {/* UPLOAD CARD */}
-        <div className="bg-surface border border-border rounded-lg p-5">
-          <div className="text-[11px] font-bold tracking-widest uppercase text-accent mb-3.5">
+        <div className="bg-surface border border-border rounded-xl p-5">
+          <div className="font-display text-[11px] font-bold tracking-widest uppercase text-accent mb-3.5">
             Завантажити логотипи
           </div>
 
@@ -45,9 +45,9 @@ export default function LogoTab({
               e.currentTarget.classList.remove('border-accent', 'bg-accent/5');
             }}
             onDrop={handleDrop}
-            className="border-2 border-dashed border-border rounded-lg py-9 px-5 text-center cursor-pointer bg-surface-2 hover:border-accent hover:bg-accent/5 transition"
+            className="border-2 border-dashed border-border rounded-lg py-7 px-5 text-center cursor-pointer bg-surface-2 hover:border-accent hover:bg-accent/5 transition"
           >
-            <ImagePlus className="mx-auto mb-2.5 text-txt-dim opacity-70" size={32} />
+            <ImagePlus className="mx-auto mb-2 text-txt-dim opacity-70" size={28} />
             <div className="text-sm text-txt-dim">
               <strong className="text-accent">Клікніть для вибору</strong> або перетягніть файли
             </div>
@@ -75,15 +75,15 @@ export default function LogoTab({
           <button
             onClick={onProcessAll}
             disabled={!items.some((i) => i.status === 'pending')}
-            className="w-full mt-3.5 h-10 rounded bg-accent text-[#08090a] font-extrabold text-xs tracking-wider uppercase flex items-center justify-center gap-2 shadow-[0_0_18px_rgba(0,231,138,0.2)] hover:brightness-105 disabled:opacity-40 disabled:shadow-none transition"
+            className="w-full mt-3.5 h-10 rounded-lg bg-accent text-[#08090a] font-display font-extrabold text-xs tracking-wider uppercase flex items-center justify-center gap-2 shadow-[0_0_18px_rgba(0,231,138,0.2)] hover:brightness-105 disabled:opacity-40 disabled:shadow-none transition"
           >
             <Cog size={16} /> Обробити всі в черзі
           </button>
         </div>
 
         {/* SETTINGS CARD */}
-        <div className="bg-surface border border-border rounded-lg p-5">
-          <div className="text-[11px] font-bold tracking-widest uppercase text-accent mb-3.5">
+        <div className="bg-surface border border-border rounded-xl p-5">
+          <div className="font-display text-[11px] font-bold tracking-widest uppercase text-accent mb-3.5">
             Налаштування логотипів
           </div>
 
@@ -99,7 +99,7 @@ export default function LogoTab({
               <label
                 key={opt.id}
                 onClick={() => setLogoMethod(opt.id)}
-                className={`flex items-center gap-2.5 p-2.5 rounded border cursor-pointer text-xs transition ${
+                className={`flex items-center gap-2.5 p-2.5 rounded-lg border cursor-pointer text-xs transition ${
                   logoMethod === opt.id
                     ? 'border-accent bg-accent/10 text-txt'
                     : 'border-border bg-surface-2 text-txt-dim hover:border-border-hi'
@@ -123,13 +123,13 @@ export default function LogoTab({
       {/* QUEUE */}
       <div>
         <div className="flex items-center justify-between mb-3">
-          <div className="text-xs font-bold tracking-wider uppercase text-txt-faint">
+          <div className="font-display text-xs font-bold tracking-wider uppercase text-txt-faint">
             Черга — {items.length} {items.length === 1 ? 'файл' : items.length < 5 && items.length > 0 ? 'файли' : 'файлів'}
           </div>
           {hasDone && (
             <button
               onClick={onDownloadAll}
-              className="h-8 px-3.5 rounded bg-surface border border-border text-xs text-txt-dim flex items-center gap-1.5 hover:border-accent hover:text-accent transition"
+              className="h-8 px-3.5 rounded-lg bg-surface border border-border text-xs text-txt-dim flex items-center gap-1.5 hover:border-accent hover:text-accent transition"
             >
               <Download size={14} /> Завантажити всі ZIP
             </button>
@@ -137,7 +137,7 @@ export default function LogoTab({
         </div>
 
         {items.length === 0 ? (
-          <div className="bg-surface border border-border rounded-lg py-10 text-center text-xs text-txt-faint">
+          <div className="bg-surface border border-border rounded-xl py-10 text-center text-xs text-txt-faint">
             Файлів ще немає. Додайте або вставте логотип через Ctrl+V.
           </div>
         ) : (
@@ -146,7 +146,6 @@ export default function LogoTab({
               <QueueCard
                 key={item.id}
                 item={item}
-                type="logo"
                 onProcess={onProcessOne}
                 onEdit={onEdit}
                 onDownload={onDownloadOne}

@@ -3,7 +3,7 @@ import { Moon, Sun, KeyRound } from 'lucide-react';
 
 export default function Header({ theme, toggleTheme, model, setModel, hasKey, onOpenKeyModal }) {
   return (
-    <header className="sticky top-0 z-40 h-14 px-5 lg:px-7 bg-bg/90 backdrop-blur-md border-b border-border flex items-center gap-3">
+    <header className="sticky top-0 z-40 h-13 px-5 lg:px-7 bg-bg/90 backdrop-blur-md border-b border-border flex items-center gap-3 py-2.5">
       <a href="#" className="flex items-center gap-2.5 shrink-0">
         <img
           src="/logo.png"
@@ -11,7 +11,7 @@ export default function Header({ theme, toggleTheme, model, setModel, hasKey, on
           className="h-7 w-7 object-contain"
           onError={(e) => { e.currentTarget.style.display = 'none'; }}
         />
-        <span className="font-extrabold text-sm tracking-wider uppercase text-txt">
+        <span className="font-display font-extrabold text-sm tracking-wider uppercase text-txt">
           Betadmins <span className="text-accent">Logo Enhancer</span>
         </span>
       </a>
