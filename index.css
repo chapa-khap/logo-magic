@@ -1,0 +1,57 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  --bg: #08090a;
+  --surface: #0e1012;
+  --surface-2: #141618;
+  --surface-3: #1c1f22;
+  --border: #232729;
+  --border-hi: #2e3336;
+  --text: #f0f2f4;
+  --text-dim: #7a8490;
+  --text-faint: #4b535d;
+  --accent: #00e78a;
+  --accent-2: #00c974;
+  --accent-glow: rgba(0, 231, 138, 0.12);
+  --success: #00e78a;
+  --warning: #f59e0b;
+  --error: #f87171;
+}
+
+[data-theme="light"] {
+  --bg: #f0f2f4;
+  --surface: #ffffff;
+  --surface-2: #eef0f2;
+  --surface-3: #e4e8ec;
+  --border: #d0d4d8;
+  --border-hi: #b0b8c0;
+  --text: #0e1012;
+  --text-dim: #4a5460;
+  --text-faint: #88929c;
+  --accent: #00b870;
+  --accent-2: #009a5e;
+  --accent-glow: rgba(0, 184, 112, 0.1);
+}
+
+body {
+  font-family: 'Inter', sans-serif;
+  background-color: var(--bg);
+  color: var(--text);
+  font-size: 14px;
+  line-height: 1.5;
+  min-height: 100vh;
+  -webkit-font-smoothing: antialiased;
+}
+
+.checker-bg {
+  background: repeating-conic-gradient(#242424 0% 25%, #161616 0% 50%) 0 0 / 20px 20px;
+}
+[data-theme="light"] .checker-bg {
+  background: repeating-conic-gradient(#dcdcdc 0% 25%, #f0f0f0 0% 50%) 0 0 / 20px 20px;
+}
+
+input[type="range"] {
+  accent-color: var(--accent);
+}
