@@ -1,7 +1,8 @@
 {
-  "name": "betadmins-logo-enhancer",
+  "name": "cutout-studio",
   "private": true,
-  "version": "2.4.0",
+  "version": "3.0.0",
+  "description": "Browser-based tool to clean up logos and portraits: background removal, auto-crop, and optional Gemini AI reconstruction.",
   "type": "module",
   "scripts": {
     "dev": "vite",

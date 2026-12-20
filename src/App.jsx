@@ -1,74 +1,110 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import JSZip from 'jszip';
-import { Shield, User } from 'lucide-react';
+import { CheckCircle2, AlertCircle, Info } from 'lucide-react';
 import Header from './components/Header';
 import LogoTab from './components/LogoTab';
-import PlayerTab from './components/PlayerTab';
+import PortraitTab from './components/PortraitTab';
 import EditorModal from './components/EditorModal';
-import InfoTooltip from './components/InfoTooltip';
-import { LOGO_PROMPT, SPORT_PROMPTS, LOCAL_PLAYER_MODES } from './utils/prompts';
+import SettingsModal from './components/SettingsModal';
+import BeforeAfterModal from './components/BeforeAfterModal';
+import { DICT, getInitialLang, saveLang } from './utils/i18n';
+import { getLogoPrompt, PORTRAIT_PROMPTS, LOCAL_PORTRAIT_MODES } from './utils/prompts';
 import {
+  getStoredModel,
+  saveStoredModel,
   getStoredApiKey,
   saveStoredApiKey,
-  fileToB64,
+  clearStoredApiKey,
+  getKeyStorageMode,
   fileToDataURL,
+  fileToGeminiPayload,
   callGeminiImage,
+  formatGeminiError,
 } from './utils/geminiApi';
 import {
   browserRemoveBgFile,
   autoTrimDataURL,
-  floodFillRemoveBgCanvas,
+  ensureTransparentCanvas,
   loadImage,
-  standardizePlayerPortrait,
+  standardizePortrait,
+  createDemoSampleFile,
 } from './utils/imageProcessing';
 
 export default function App() {
-  const [theme, setTheme] = useState('dark');
-  const [activeTab, setActiveTab] = useState('logo');
-  const [model, setModel] = useState('gemini-2.5-flash-image');
+  const [lang, setLang] = useState(getInitialLang);
+  const t = DICT[lang] || DICT.en;
 
-  const [apiKey, setApiKey] = useState(getStoredApiKey());
-  const [keyModalOpen, setKeyModalOpen] = useState(false);
-  const [keyInput, setKeyInput] = useState(getStoredApiKey());
+  const [theme, setTheme] = useState(() => {
+    try {
+      return localStorage.getItem('cutout_studio_theme') === 'light' ? 'light' : 'dark';
+    } catch {
+      return 'dark';
+    }
+  });
+
+  const [activeTab, setActiveTab] = useState('logo');
+  const [model, setModel] = useState(getStoredModel);
+  const [apiKey, setApiKey] = useState(getStoredApiKey);
+  const [keyStorageMode, setKeyStorageMode] = useState(getKeyStorageMode);
+
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [showcaseOpen, setShowcaseOpen] = useState(false);
 
   // Logo queue
   const [logoItems, setLogoItems] = useState([]);
   const [logoMethod, setLogoMethod] = useState('browser');
 
-  // Player queue (defaults to No-AI mode)
-  const [playerItems, setPlayerItems] = useState([]);
-  const [playerMode, setPlayerMode] = useState('local_bg_bust');
-  const [playerPrompt, setPlayerPrompt] = useState(SPORT_PROMPTS.football.prompt);
+  // Portrait queue (defaults to local No-AI mode)
+  const [portraitItems, setPortraitItems] = useState([]);
+  const [portraitMode, setPortraitMode] = useState('local_bg_bust');
+  const [portraitPrompt, setPortraitPrompt] = useState(
+    PORTRAIT_PROMPTS.headshot_clean.prompt
+  );
   const [autoRemoveBg, setAutoRemoveBg] = useState(true);
   const [autoBustCrop, setAutoBustCrop] = useState(true);
   const [localBgTol, setLocalBgTol] = useState(40);
 
-  // Editor target
+  // Active Canvas Editor item
   const [editorTarget, setEditorTarget] = useState(null);
 
-  // Toasts
+  // Accessible Toast Notifications
   const [toasts, setToasts] = useState([]);
-  const notify = useCallback((msg, kind = '') => {
+  const notify = useCallback((msg, kind = 'info') => {
     const id = Date.now() + Math.random();
     setToasts((prev) => [...prev, { id, msg, kind }]);
     setTimeout(() => {
-      setToasts((prev) => prev.filter((t) => t.id !== id));
-    }, 3200);
+      setToasts((prev) => prev.filter((item) => item.id !== id));
+    }, 3600);
   }, []);
 
   useEffect(() => {
     document.documentElement.dataset.theme = theme;
+    try {
+      localStorage.setItem('cutout_studio_theme', theme);
+    } catch {
+      // ignore
+    }
+    const metaTheme = document.querySelector('meta[name="theme-color"]');
+    if (metaTheme) {
+      metaTheme.setAttribute('content', theme === 'dark' ? '#000000' : '#ffffff');
+    }
   }, [theme]);
 
-  const handlePlayerModeChange = (newMode) => {
-    setPlayerMode(newMode);
-    if (SPORT_PROMPTS[newMode]) {
-      setPlayerPrompt(SPORT_PROMPTS[newMode].prompt);
+  useEffect(() => {
+    document.documentElement.lang = lang;
+    saveLang(lang);
+  }, [lang]);
+
+  const handlePortraitModeChange = (nextMode) => {
+    setPortraitMode(nextMode);
+    if (PORTRAIT_PROMPTS[nextMode]) {
+      setPortraitPrompt(PORTRAIT_PROMPTS[nextMode].prompt);
+      setAutoRemoveBg(PORTRAIT_PROMPTS[nextMode].defaultRemoveBg);
     }
   };
 
   const addFilesToQueue = useCallback(
-    (type, files) => {
+    (type, files, customToast = null) => {
       const imageFiles = files.filter(
         (f) => f.type.startsWith('image/') || f.name.toLowerCase().endsWith('.svg')
       );
@@ -86,43 +122,55 @@ export default function App() {
       if (type === 'logo') {
         setLogoItems((prev) => [...prev, ...created]);
       } else {
-        setPlayerItems((prev) => [...prev, ...created]);
+        setPortraitItems((prev) => [...prev, ...created]);
       }
-      notify(`Додано файлів: ${created.length}`, 'ok');
+      notify(customToast || t.toastFilesAdded(created.length), 'ok');
     },
-    [notify]
+    [notify, t]
+  );
+
+  const handleLoadDemoSample = useCallback(
+    async (kind) => {
+      const targetTab = kind === 'portrait' ? 'portrait' : 'logo';
+      setActiveTab(targetTab);
+      const sampleFile = await createDemoSampleFile(targetTab);
+      addFilesToQueue(targetTab, [sampleFile], t.toastDemoAdded);
+    },
+    [addFilesToQueue, t]
   );
 
   const renameQueueItem = useCallback((type, id, newName) => {
-    const setter = type === 'logo' ? setLogoItems : setPlayerItems;
+    const setter = type === 'logo' ? setLogoItems : setPortraitItems;
     setter((prev) =>
       prev.map((item) => (item.id === id ? { ...item, name: newName } : item))
     );
   }, []);
 
-  // Global Ctrl+V Paste
+  // Global Ctrl + V Clipboard Paste
   useEffect(() => {
     const onPaste = (e) => {
-      if (editorTarget || keyModalOpen) return;
+      if (editorTarget || settingsOpen || showcaseOpen) return;
       const tag = document.activeElement?.tagName;
       if (tag === 'INPUT' || tag === 'TEXTAREA') return;
 
-      const items = [...(e.clipboardData?.items || [])].filter((i) =>
+      const pasted = [...(e.clipboardData?.items || [])].filter((i) =>
         i.type.startsWith('image/')
       );
-      if (!items.length) return;
+      if (!pasted.length) return;
 
-      const files = items.map((it, idx) => {
+      const files = pasted.map((it, idx) => {
         const blob = it.getAsFile();
         const ext = it.type.split('/')[1] || 'png';
-        return new File([blob], `paste_${Date.now()}_${idx}.${ext}`, { type: it.type });
+        return new File([blob], `clipboard_${Date.now()}_${idx}.${ext}`, {
+          type: it.type,
+        });
       });
 
       addFilesToQueue(activeTab, files);
     };
     window.addEventListener('paste', onPaste);
     return () => window.removeEventListener('paste', onPaste);
-  }, [activeTab, editorTarget, keyModalOpen, addFilesToQueue]);
+  }, [activeTab, editorTarget, settingsOpen, showcaseOpen, addFilesToQueue]);
 
   // Process Single Logo
   const processLogoOne = async (id) => {
@@ -130,23 +178,24 @@ export default function App() {
     if (!item || item.status === 'processing') return;
 
     if (logoMethod === 'gemini' && !apiKey) {
-      setKeyModalOpen(true);
-      notify('Введіть API ключ Gemini', 'err');
+      setSettingsOpen(true);
+      notify(t.errNoKey, 'err');
       return;
     }
 
     setLogoItems((prev) =>
       prev.map((i) => (i.id === id ? { ...i, status: 'processing', errorMsg: null } : i))
     );
+
     try {
       let resDataUrl;
       if (logoMethod === 'gemini') {
-        const b64 = await fileToB64(item.file);
+        const { b64, mimeType } = await fileToGeminiPayload(item.file);
         const rawB64 = await callGeminiImage({
           apiKey,
           b64,
-          mimeType: item.file.type,
-          prompt: LOGO_PROMPT,
+          mimeType,
+          prompt: getLogoPrompt(model),
           model,
         });
         const img = await loadImage(`data:image/png;base64,${rawB64}`);
@@ -154,92 +203,108 @@ export default function App() {
         c.width = img.width;
         c.height = img.height;
         c.getContext('2d').drawImage(img, 0, 0);
-        floodFillRemoveBgCanvas(c, { tolerance: 38, smooth: 2 });
+        // Preserves native alpha transparency from Nano Banana 3 automatically
+        ensureTransparentCanvas(c, { tolerance: 38, smooth: 2 });
         resDataUrl = await autoTrimDataURL(c.toDataURL('image/png'), 'transparent', true);
       } else {
         resDataUrl = await browserRemoveBgFile(item.file);
       }
+
       setLogoItems((prev) =>
         prev.map((i) => (i.id === id ? { ...i, status: 'done', result: resDataUrl } : i))
       );
     } catch (err) {
+      const msg = formatGeminiError(err, t);
       setLogoItems((prev) =>
-        prev.map((i) => (i.id === id ? { ...i, status: 'error', errorMsg: err.message } : i))
+        prev.map((i) => (i.id === id ? { ...i, status: 'error', errorMsg: msg } : i))
       );
-      notify(`Помилка: ${err.message}`, 'err');
+      notify(msg, 'err');
     }
   };
 
-  // Process Single Player (Local No-AI Modes & Gemini AI Modes)
-  const processPlayerOne = async (id) => {
-    const item = playerItems.find((i) => i.id === id);
+  // Process Single Portrait
+  const processPortraitOne = async (id) => {
+    const item = portraitItems.find((i) => i.id === id);
     if (!item || item.status === 'processing') return;
 
-    const localCfg = LOCAL_PLAYER_MODES[playerMode];
+    const localCfg = LOCAL_PORTRAIT_MODES[portraitMode];
     if (!localCfg && !apiKey) {
-      setKeyModalOpen(true);
-      notify('Для обробки через Gemini введіть API ключ (або оберіть режим «Без ШІ»)', 'err');
+      setSettingsOpen(true);
+      notify(t.errNoKey, 'err');
       return;
     }
 
-    setPlayerItems((prev) =>
+    setPortraitItems((prev) =>
       prev.map((i) => (i.id === id ? { ...i, status: 'processing', errorMsg: null } : i))
     );
 
     try {
       let standardizedUrl;
-
       if (localCfg) {
         const sourceUrl = item.file ? await fileToDataURL(item.file) : item.result;
-        standardizedUrl = await standardizePlayerPortrait(sourceUrl, {
+        standardizedUrl = await standardizePortrait(sourceUrl, {
           removeBg: localCfg.removeBg,
           autoBustCrop: localCfg.autoBustCrop,
           bgTolerance: localBgTol,
         });
       } else {
-        const b64 = await fileToB64(item.file);
+        const { b64, mimeType } = await fileToGeminiPayload(item.file);
         const rawB64 = await callGeminiImage({
           apiKey,
           b64,
-          mimeType: item.file.type,
-          prompt: playerPrompt,
+          mimeType,
+          prompt: portraitPrompt,
           model,
         });
         const rawUrl = `data:image/png;base64,${rawB64}`;
-        standardizedUrl = await standardizePlayerPortrait(rawUrl, {
+        standardizedUrl = await standardizePortrait(rawUrl, {
           removeBg: autoRemoveBg,
-          autoBustCrop: autoBustCrop,
-          bgTolerance: 46,
+          autoBustCrop,
+          bgTolerance: 38,
         });
       }
 
-      setPlayerItems((prev) =>
-        prev.map((i) => (i.id === id ? { ...i, status: 'done', result: standardizedUrl } : i))
+      setPortraitItems((prev) =>
+        prev.map((i) =>
+          i.id === id ? { ...i, status: 'done', result: standardizedUrl } : i
+        )
       );
     } catch (err) {
-      setPlayerItems((prev) =>
-        prev.map((i) => (i.id === id ? { ...i, status: 'error', errorMsg: err.message } : i))
+      const msg = formatGeminiError(err, t);
+      setPortraitItems((prev) =>
+        prev.map((i) => (i.id === id ? { ...i, status: 'error', errorMsg: msg } : i))
       );
-      notify(`Помилка: ${err.message}`, 'err');
+      notify(msg, 'err');
     }
   };
 
   const processAll = async (type) => {
-    const list = type === 'logo' ? logoItems : playerItems;
+    const list = type === 'logo' ? logoItems : portraitItems;
     const pending = list.filter((i) => i.status === 'pending');
     if (!pending.length) {
-      notify('Немає файлів в очікуванні');
+      notify(t.toastNoPending);
       return;
     }
+    if (type === 'logo' && logoMethod === 'gemini' && !apiKey) {
+      setSettingsOpen(true);
+      notify(t.errNoKey, 'err');
+      return;
+    }
+    if (type === 'portrait' && !LOCAL_PORTRAIT_MODES[portraitMode] && !apiKey) {
+      setSettingsOpen(true);
+      notify(t.errNoKey, 'err');
+      return;
+    }
+
     for (const item of pending) {
       if (type === 'logo') await processLogoOne(item.id);
-      else await processPlayerOne(item.id);
+      else await processPortraitOne(item.id);
     }
   };
 
   const downloadItem = (item) => {
     if (!item?.result) return;
-    const baseName = item.name.replace(/\.[^.]+$/, '').trim() || 'image';
+    const baseName = item.name.replace(/\.[^.]+$/, '').trim() || 'cutout';
     const a = document.createElement('a');
     a.href = item.result;
     a.download = `${baseName}.png`;
@@ -247,17 +312,18 @@ export default function App() {
   };
 
   const downloadZip = async (type) => {
-    const list = (type === 'logo' ? logoItems : playerItems).filter(
+    const list = (type === 'logo' ? logoItems : portraitItems).filter(
       (i) => i.status === 'done' && i.result
     );
     if (!list.length) return;
     const zip = new JSZip();
-    const folder = zip.folder(`${type}s_processed`);
+    const folderName = type === 'logo' ? 'logos_cutout' : 'portraits_cutout';
+    const folder = zip.folder(folderName);
     const usedNames = new Map();
 
     list.forEach((it) => {
       const b64 = it.result.split(',')[1];
-      const base = it.name.replace(/\.[^.]+$/, '').trim() || 'image';
+      const base = it.name.replace(/\.[^.]+$/, '').trim() || 'cutout';
       const count = usedNames.get(base) || 0;
       usedNames.set(base, count + 1);
       const finalFileName = count === 0 ? `${base}.png` : `${base}_${count + 1}.png`;
@@ -265,61 +331,43 @@ export default function App() {
     });
 
     const blob = await zip.generateAsync({ type: 'blob' });
+    const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
-    a.href = URL.createObjectURL(blob);
-    a.download = `${type}s_processed.zip`;
+    a.href = url;
+    a.download = `${folderName}.zip`;
     a.click();
-    notify(`Завантажено ZIP (${list.length} файлів)`, 'ok');
+    setTimeout(() => URL.revokeObjectURL(url), 1500);
+    notify(t.toastZipReady(list.length), 'ok');
   };
 
   return (
-    <div className="min-h-screen lg:h-screen lg:overflow-hidden flex flex-col bg-bg text-txt font-sans">
+    <div id="top" className="h-screen overflow-hidden flex flex-col bg-bg text-txt font-sans">
       <Header
+        t={t}
+        lang={lang}
+        onToggleLang={() => setLang((l) => (l === 'en' ? 'uk' : 'en'))}
         theme={theme}
-        toggleTheme={() => setTheme((t) => (t === 'dark' ? 'light' : 'dark'))}
+        onToggleTheme={() => setTheme((th) => (th === 'dark' ? 'light' : 'dark'))}
+        activeTab={activeTab}
+        onSelectTab={setActiveTab}
+        logoCount={logoItems.length}
+        portraitCount={portraitItems.length}
         model={model}
-        setModel={setModel}
-        hasKey={!!apiKey}
-        onOpenKeyModal={() => {
-          setKeyInput(apiKey);
-          setKeyModalOpen(true);
-        }}
+        hasKey={Boolean(apiKey)}
+        onOpenSettings={() => setSettingsOpen(true)}
+        onOpenShowcase={() => setShowcaseOpen(true)}
       />
 
-      {/* TABS (ONLY LOGO & PLAYER) */}
-      <div className="shrink-0 px-5 lg:px-7 bg-surface border-b border-border flex items-center gap-1 overflow-x-auto">
-        {[
-          { id: 'logo', label: 'Логотип', Icon: Shield, count: logoItems.length },
-          { id: 'player', label: 'Фото гравця', Icon: User, count: playerItems.length },
-        ].map(({ id, label, Icon, count }) => (
-          <button
-            key={id}
-            onClick={() => setActiveTab(id)}
-            className={`px-4 py-3 font-display text-xs font-bold uppercase tracking-wider border-b-2 flex items-center gap-2 whitespace-nowrap transition ${
-              activeTab === id
-                ? 'border-accent text-accent'
-                : 'border-transparent text-txt-faint hover:text-txt-dim'
-            }`}
-          >
-            <Icon size={14} />
-            <span>{label}</span>
-            {count > 0 && (
-              <span className="px-1.5 py-0.5 text-[10px] font-semibold tabular-nums rounded bg-surface-3 text-txt-dim">
-                {count}
-              </span>
-            )}
-          </button>
-        ))}
-      </div>
-
-      {/* MAIN CONTENT — FIXED VIEWPORT ON DESKTOP SO ONLY QUEUE TILES SCROLL */}
-      <main className="flex-1 min-h-0 p-4 lg:px-6 lg:py-4 max-w-[1680px] w-full mx-auto flex flex-col lg:overflow-hidden">
-        {activeTab === 'logo' && (
+      <main className="flex-1 min-h-0 px-6 py-5 max-w-[1680px] w-full mx-auto flex flex-col overflow-hidden">
+        {activeTab === 'logo' ? (
           <LogoTab
+            t={t}
             items={logoItems}
             logoMethod={logoMethod}
             setLogoMethod={setLogoMethod}
             onAddFiles={(files) => addFilesToQueue('logo', files)}
+            onLoadDemo={() => handleLoadDemoSample('logo')}
+            onOpenShowcase={() => setShowcaseOpen(true)}
             onProcessOne={processLogoOne}
             onProcessAll={() => processAll('logo')}
             onEdit={(item) => setEditorTarget({ type: 'logo', item })}
@@ -327,20 +375,24 @@ export default function App() {
             onDownloadOne={downloadItem}
             onDownloadAll={() => downloadZip('logo')}
             onRemove={(id) => setLogoItems((prev) => prev.filter((i) => i.id !== id))}
+            onClearDone={() =>
+              setLogoItems((prev) => prev.filter((i) => i.status !== 'done'))
+            }
+            onClearAll={() => setLogoItems([])}
           />
-        )}
-
-        {activeTab === 'player' && (
-          <PlayerTab
-            items={playerItems}
-            playerMode={playerMode}
-            onPlayerModeChange={handlePlayerModeChange}
-            prompt={playerPrompt}
-            setPrompt={setPlayerPrompt}
+        ) : (
+          <PortraitTab
+            t={t}
+            lang={lang}
+            items={portraitItems}
+            portraitMode={portraitMode}
+            onPortraitModeChange={handlePortraitModeChange}
+            prompt={portraitPrompt}
+            setPrompt={setPortraitPrompt}
             onResetPrompt={() => {
-              if (SPORT_PROMPTS[playerMode]) {
-                setPlayerPrompt(SPORT_PROMPTS[playerMode].prompt);
-                notify('Промпт скинуто до стандартного');
+              if (PORTRAIT_PROMPTS[portraitMode]) {
+                setPortraitPrompt(PORTRAIT_PROMPTS[portraitMode].prompt);
+                notify(t.toastPromptReset);
               }
             }}
             autoRemoveBg={autoRemoveBg}
@@ -349,99 +401,118 @@ export default function App() {
             setAutoBustCrop={setAutoBustCrop}
             localBgTol={localBgTol}
             setLocalBgTol={setLocalBgTol}
-            onAddFiles={(files) => addFilesToQueue('player', files)}
-            onProcessOne={processPlayerOne}
-            onProcessAll={() => processAll('player')}
-            onEdit={(item) => setEditorTarget({ type: 'player', item })}
-            onRename={(id, newName) => renameQueueItem('player', id, newName)}
+            onAddFiles={(files) => addFilesToQueue('portrait', files)}
+            onLoadDemo={() => handleLoadDemoSample('portrait')}
+            onOpenShowcase={() => setShowcaseOpen(true)}
+            onProcessOne={processPortraitOne}
+            onProcessAll={() => processAll('portrait')}
+            onEdit={(item) => setEditorTarget({ type: 'portrait', item })}
+            onRename={(id, newName) => renameQueueItem('portrait', id, newName)}
             onDownloadOne={downloadItem}
-            onDownloadAll={() => downloadZip('player')}
-            onRemove={(id) => setPlayerItems((prev) => prev.filter((i) => i.id !== id))}
+            onDownloadAll={() => downloadZip('portrait')}
+            onRemove={(id) =>
+              setPortraitItems((prev) => prev.filter((i) => i.id !== id))
+            }
+            onClearDone={() =>
+              setPortraitItems((prev) => prev.filter((i) => i.status !== 'done'))
+            }
+            onClearAll={() => setPortraitItems([])}
           />
         )}
       </main>
 
-      {/* EDITOR MODAL */}
+      {/* CANVAS EDITOR MODAL */}
       {editorTarget && (
         <EditorModal
+          t={t}
           item={editorTarget.item}
           type={editorTarget.type}
           notify={notify}
           onClose={() => setEditorTarget(null)}
           onSave={(newDataUrl, newName) => {
-            const setter = editorTarget.type === 'logo' ? setLogoItems : setPlayerItems;
+            const setter =
+              editorTarget.type === 'logo' ? setLogoItems : setPortraitItems;
             setter((prev) =>
               prev.map((i) =>
                 i.id === editorTarget.item.id
-                  ? { ...i, result: newDataUrl, name: newName, status: 'done' }
+                  ? { ...i, result: newDataUrl, name: newName, status: 'done', errorMsg: null }
                   : i
               )
             );
             setEditorTarget(null);
-            notify('Зміни збережено', 'ok');
+            notify(t.toastSaved, 'ok');
           }}
         />
       )}
 
-      {/* API KEY MODAL */}
-      {keyModalOpen && (
-        <div
-          onClick={(e) => {
-            if (e.target === e.currentTarget) setKeyModalOpen(false);
+      {/* MODEL & API KEY SETTINGS MODAL */}
+      {settingsOpen && (
+        <SettingsModal
+          t={t}
+          lang={lang}
+          currentModel={model}
+          currentKey={apiKey}
+          currentStorageMode={keyStorageMode}
+          onClose={() => setSettingsOpen(false)}
+          onSave={({ model: nextModel, apiKey: nextKey, storageMode }) => {
+            setModel(nextModel);
+            saveStoredModel(nextModel);
+            const savedKey = saveStoredApiKey(nextKey, storageMode);
+            setApiKey(savedKey);
+            setKeyStorageMode(storageMode);
+            setSettingsOpen(false);
+            notify(t.toastSettingsSaved, 'ok');
           }}
-          className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-4"
-        >
-          <div className="bg-surface border border-border rounded-xl p-6 w-full max-w-md shadow-xl">
-            <div className="flex items-center justify-between mb-4">
-              <h2 className="font-display text-base font-extrabold">Gemini API ключ</h2>
-              <InfoTooltip text="API ключ потрібен для режимів Gemini AI. Для локальної обробки логотипів «Браузер» та фото гравців «Без ШІ» ключ не потрібен." />
-            </div>
-            <input
-              type="password"
-              value={keyInput}
-              onChange={(e) => setKeyInput(e.target.value)}
-              placeholder="AIza..."
-              className="w-full h-10 px-3 bg-surface-2 border border-border rounded text-xs font-sans text-txt mb-4 focus:outline-none focus:border-accent"
-            />
-            <div className="flex justify-end gap-2">
-              <button
-                onClick={() => setKeyModalOpen(false)}
-                className="h-9 px-4 rounded border border-border text-xs text-txt-dim hover:text-txt transition"
-              >
-                Скасувати
-              </button>
-              <button
-                onClick={() => {
-                  saveStoredApiKey(keyInput);
-                  setApiKey(keyInput.trim());
-                  setKeyModalOpen(false);
-                  notify('API ключ збережено', 'ok');
-                }}
-                className="h-9 px-5 rounded bg-accent text-[#08090a] font-display font-bold text-xs hover:brightness-110 transition"
-              >
-                Зберегти ключ
-              </button>
-            </div>
-          </div>
-        </div>
+          onClearKey={() => {
+            clearStoredApiKey();
+            setApiKey('');
+            notify(t.toastKeyCleared);
+          }}
+        />
       )}
 
-      {/* TOASTS */}
-      <div className="fixed bottom-4 right-4 z-50 flex flex-col gap-2 pointer-events-none">
-        {toasts.map((t) => (
-          <div
-            key={t.id}
-            className={`px-3.5 py-2.5 rounded-lg bg-surface border text-xs shadow-lg max-w-xs ${
-              t.kind === 'ok'
-                ? 'border-success text-success'
-                : t.kind === 'err'
-                ? 'border-error text-error'
-                : 'border-border text-txt-dim'
-            }`}
-          >
-            {t.msg}
-          </div>
-        ))}
+      {/* INTERACTIVE BEFORE / AFTER SHOWCASE MODAL */}
+      {showcaseOpen && (
+        <BeforeAfterModal
+          t={t}
+          initialCase={activeTab}
+          onClose={() => setShowcaseOpen(false)}
+          onLoadSample={handleLoadDemoSample}
+        />
+      )}
+
+      {/* ACCESSIBLE TOAST NOTIFICATIONS */}
+      <div
+        role="status"
+        aria-live="polite"
+        className="fixed bottom-5 right-5 z-50 flex flex-col gap-2 pointer-events-none"
+      >
+        {toasts.map((toast) => {
+          const isOk = toast.kind === 'ok';
+          const isErr = toast.kind === 'err';
+          const ToastIcon = isOk ? CheckCircle2 : isErr ? AlertCircle : Info;
+          return (
+            <div
+              key={toast.id}
+              className={`px-4 py-3 rounded-control bg-surface border text-[13px] shadow-2xl max-w-sm flex items-start gap-2.5 animate-panel-in ${
+                isOk
+                  ? 'border-success/50 text-txt-strong'
+                  : isErr
+                  ? 'border-error/60 text-txt-strong'
+                  : 'border-border-hi text-txt'
+              }`}
+            >
+              <ToastIcon
+                size={16}
+                aria-hidden="true"
+                className={`shrink-0 mt-0.5 ${
+                  isOk ? 'text-success' : isErr ? 'text-error' : 'text-txt-dim'
+                }`}
+              />
+              <span className="leading-snug">{toast.msg}</span>
+            </div>
+          );
+        })}
       </div>
     </div>
   );

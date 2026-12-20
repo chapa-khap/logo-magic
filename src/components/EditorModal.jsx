@@ -1,478 +1,478 @@
 import React, { useEffect, useRef, useState, useCallback } from 'react';
 import {
-  X,
   Undo2,
   Redo2,
+  Wand2,
+  Crop,
+  Eraser,
+  Sparkles,
+  Pipette,
   RotateCcw,
   Check,
-  Eraser,
-  Wand2,
-  Pipette,
-  Scissors,
+  X,
   ZoomIn,
   ZoomOut,
   Maximize2,
-  Crop,
-  Sparkles,
+  UserCheck,
+  Minimize2,
 } from 'lucide-react';
-import InfoTooltip from './InfoTooltip';
 import {
-  autoTrimDataURL,
-  floodFillRemoveBgCanvas,
   loadImage,
-  standardizePlayerPortrait,
+  floodFillRemoveBgCanvas,
+  removeSmallAlphaIslands,
+  standardizePortrait,
 } from '../utils/imageProcessing';
+import { fileToDataURL } from '../utils/geminiApi';
+import InfoTooltip from './InfoTooltip';
 
-const ZOOM_STEPS = [0.15, 0.25, 0.33, 0.5, 0.67, 0.75, 1, 1.25, 1.5, 2, 2.5, 3, 4, 6];
+const ZOOM_STEPS = [0.1, 0.15, 0.2, 0.25, 0.33, 0.5, 0.67, 0.75, 1, 1.25, 1.5, 2, 3, 4, 6, 8];
 
-const hexToRgb = (hex) => ({
-  r: parseInt(hex.slice(1, 3), 16) || 0,
-  g: parseInt(hex.slice(3, 5), 16) || 0,
-  b: parseInt(hex.slice(5, 7), 16) || 0,
-});
-
-export default function EditorModal({ item, type, onClose, onSave, notify }) {
+export default function EditorModal({ t, item, type = 'logo', notify, onClose, onSave }) {
+  const stageRef = useRef(null);
   const canvasRef = useRef(null);
-  const overlayCanvasRef = useRef(null);
-  const wrapRef = useRef(null);
+  const overlayRef = useRef(null);
+  const origImgRef = useRef(null);
 
-  const [fileName, setFileName] = useState('');
-  const [ext, setExt] = useState('.png');
-  const [canvasSize, setCanvasSize] = useState({ w: 512, h: 512 });
+  const extMatch = item.name.match(/\.[^.]+$/)?.[0] || '.png';
+  const [editBaseName, setEditBaseName] = useState(item.name.replace(/\.[^.]+$/, ''));
 
-  // Transform state (zoom & pan)
-  const [scale, setScale] = useState(1);
-  const [offset, setOffset] = useState({ x: 0, y: 0 });
-  const [bgView, setBgView] = useState('checker');
-  const [spacePressed, setSpacePressed] = useState(false);
-  const [altPressed, setAltPressed] = useState(false);
+  const [history, setHistory] = useState([]);
+  const [histIdx, setHistIdx] = useState(-1);
+  const [canvasDims, setCanvasDims] = useState({ w: 0, h: 0 });
+  const [altHeld, setAltHeld] = useState(false);
 
-  // Clean Undo / Redo Stack ({ width, height, data })
-  const historyRef = useRef([]);
-  const [histIndex, setHistIndex] = useState(-1);
+  const [zoom, setZoom] = useState(1);
+  const [pan, setPan] = useState({ x: 0, y: 0 });
+  const [bgStyle, setBgStyle] = useState('checker');
 
-  // Active Tool: 'wand' | 'eraser' | 'smart_eraser' | 'crop' | null
-  const [activeTool, setActiveTool] = useState(null);
-
-  // Magic Wand & Edge BG settings
+  const [tool, setTool] = useState(null);
   const [wandTol, setWandTol] = useState(32);
-  const [wandSmooth, setWandSmooth] = useState(1);
-  const [wandContiguous, setWandContiguous] = useState(true);
-  const [bgColor, setBgColor] = useState('#ffffff');
-  const [eyedropperTarget, setEyedropperTarget] = useState(null); // 'bg' | 'smart' | null
+  const [wandSmooth, setWandSmooth] = useState(2);
+  const [wandContig, setWandContig] = useState(true);
 
-  // Eraser & Smart Color Eraser settings
   const [brushSize, setBrushSize] = useState(28);
   const [smartColor, setSmartColor] = useState('#ffffff');
   const [smartTol, setSmartTol] = useState(38);
-  const [cursorPos, setCursorPos] = useState(null);
-  const isPaintingRef = useRef(false);
-  const lastPaintPtRef = useRef(null);
 
-  // Panning ref
-  const isPanningRef = useRef(false);
-  const panStartRef = useRef({ x: 0, y: 0, ox: 0, oy: 0 });
+  const [bgColor, setBgColor] = useState('#ffffff');
+  const [pickingFor, setPickingFor] = useState(null);
 
-  // Crop state (Photoshop style)
+  const [cropAspect, setCropAspect] = useState('1:1');
   const [cropRect, setCropRect] = useState(null);
-  const [cropAspect, setCropAspect] = useState(null);
-  const cropDragRef = useRef(null);
 
-  const fitToScreen = useCallback((w, h) => {
-    const wrap = wrapRef.current;
-    if (!wrap) return;
-    const cw = w || canvasRef.current?.width || 512;
-    const ch = h || canvasRef.current?.height || 512;
-    const pad = 52;
-    const availW = Math.max(100, wrap.clientWidth - pad);
-    const availH = Math.max(100, wrap.clientHeight - pad);
-    const s = Math.min(1, availW / cw, availH / ch);
-    setScale(s);
-    setOffset({
-      x: Math.round((wrap.clientWidth - cw * s) / 2),
-      y: Math.round((wrap.clientHeight - ch * s) / 2),
-    });
+  const [cursorPos, setCursorPos] = useState(null);
+  const isPanning = useRef(false);
+  const spaceDown = useRef(false);
+  const panOrigin = useRef({ mx: 0, my: 0, px: 0, py: 0 });
+
+  const isErasing = useRef(false);
+  const lastErasePt = useRef(null);
+  const cropAction = useRef(null);
+  const wandHoverRaf = useRef(null);
+
+  const clearOverlay = useCallback(() => {
+    const ov = overlayRef.current;
+    if (!ov) return;
+    ov.getContext('2d').clearRect(0, 0, ov.width, ov.height);
   }, []);
 
-  // Load image on open
-  useEffect(() => {
-    if (!item) return;
-    const matchExt = item.name.match(/\.[^.]+$/)?.[0] || '.png';
-    setExt(matchExt);
-    setFileName(item.name.replace(/\.[^.]+$/, ''));
-
-    const loadInitial = async () => {
-      let url = item.result;
-      let revoke = false;
-      if (!url && item.file) {
-        url = URL.createObjectURL(item.file);
-        revoke = true;
-      }
-      if (!url) return;
-      try {
-        const img = await loadImage(url);
-        const c = canvasRef.current;
-        const oc = overlayCanvasRef.current;
-        if (!c || !oc) return;
-        c.width = img.width;
-        c.height = img.height;
-        oc.width = img.width;
-        oc.height = img.height;
-        setCanvasSize({ w: img.width, h: img.height });
-
-        const ctx = c.getContext('2d');
-        ctx.clearRect(0, 0, c.width, c.height);
-        ctx.drawImage(img, 0, 0);
-
-        const snap = {
-          width: c.width,
-          height: c.height,
-          data: ctx.getImageData(0, 0, c.width, c.height),
-        };
-        historyRef.current = [snap];
-        setHistIndex(0);
-        fitToScreen(img.width, img.height);
-      } finally {
-        if (revoke) URL.revokeObjectURL(url);
-      }
-    };
-    loadInitial();
-  }, [item, fitToScreen]);
-
-  const pushHistory = useCallback(() => {
+  const syncOverlaySize = useCallback(() => {
     const c = canvasRef.current;
-    if (!c) return;
-    const ctx = c.getContext('2d');
-    const snap = {
-      width: c.width,
-      height: c.height,
-      data: ctx.getImageData(0, 0, c.width, c.height),
-    };
-    setHistIndex((prevIdx) => {
-      const sliced = historyRef.current.slice(0, prevIdx + 1);
-      sliced.push(snap);
-      if (sliced.length > 35) sliced.shift();
-      historyRef.current = sliced;
-      return sliced.length - 1;
+    const ov = overlayRef.current;
+    if (!c || !ov) return;
+    if (ov.width !== c.width || ov.height !== c.height) {
+      ov.width = c.width;
+      ov.height = c.height;
+    }
+    setCanvasDims({ w: c.width, h: c.height });
+  }, []);
+
+  const fitCanvas = useCallback(() => {
+    const st = stageRef.current;
+    const c = canvasRef.current;
+    if (!st || !c || !c.width) return;
+    const sw = st.clientWidth;
+    const sh = st.clientHeight;
+    const pad = 56;
+    const z = Math.min((sw - pad) / c.width, (sh - pad) / c.height, 2);
+    const clampedZ = Math.max(0.1, z);
+    setZoom(clampedZ);
+    setPan({
+      x: Math.round((sw - c.width * clampedZ) / 2),
+      y: Math.round((sh - c.height * clampedZ) / 2),
     });
   }, []);
 
-  const restoreSnapshot = useCallback(
-    (idx) => {
-      const snap = historyRef.current[idx];
-      const c = canvasRef.current;
-      const oc = overlayCanvasRef.current;
-      if (!snap || !c || !oc) return;
-      const sizeChanged = c.width !== snap.width || c.height !== snap.height;
-      c.width = snap.width;
-      c.height = snap.height;
-      oc.width = snap.width;
-      oc.height = snap.height;
-      setCanvasSize({ w: snap.width, h: snap.height });
-      c.getContext('2d').putImageData(snap.data, 0, 0);
-      oc.getContext('2d').clearRect(0, 0, oc.width, oc.height);
-      setHistIndex(idx);
-      if (sizeChanged) fitToScreen(snap.width, snap.height);
+  const zoomAtPoint = useCallback(
+    (newZ, cx, cy) => {
+      const clamped = Math.max(0.1, Math.min(8, newZ));
+      setPan((prevPan) => {
+        const imgX = (cx - prevPan.x) / zoom;
+        const imgY = (cy - prevPan.y) / zoom;
+        return {
+          x: Math.round(cx - imgX * clamped),
+          y: Math.round(cy - imgY * clamped),
+        };
+      });
+      setZoom(clamped);
     },
-    [fitToScreen]
+    [zoom]
   );
 
-  const handleUndo = useCallback(() => {
-    if (histIndex > 0) {
-      setCropRect(null);
-      restoreSnapshot(histIndex - 1);
+  const stepZoom = useCallback(
+    (dir) => {
+      const st = stageRef.current;
+      if (!st) return;
+      const cx = st.clientWidth / 2;
+      const cy = st.clientHeight / 2;
+      let next = zoom;
+      if (dir > 0) {
+        next = ZOOM_STEPS.find((s) => s > zoom + 0.01) || 8;
+      } else {
+        next = [...ZOOM_STEPS].reverse().find((s) => s < zoom - 0.01) || 0.1;
+      }
+      zoomAtPoint(next, cx, cy);
+    },
+    [zoom, zoomAtPoint]
+  );
+
+  const pushSnapshot = useCallback(() => {
+    const c = canvasRef.current;
+    if (!c || !c.width) return;
+    syncOverlaySize();
+    const ctx = c.getContext('2d');
+    const snap = {
+      w: c.width,
+      h: c.height,
+      data: ctx.getImageData(0, 0, c.width, c.height),
+    };
+    setHistory((prev) => {
+      const sliced = prev.slice(0, histIdx + 1);
+      const next = [...sliced, snap].slice(-35);
+      setHistIdx(next.length - 1);
+      return next;
+    });
+  }, [histIdx, syncOverlaySize]);
+
+  const restoreSnapshot = useCallback(
+    (snap) => {
+      const c = canvasRef.current;
+      if (!c || !snap) return;
+      const sizeChanged = c.width !== snap.w || c.height !== snap.h;
+      c.width = snap.w;
+      c.height = snap.h;
+      syncOverlaySize();
+      clearOverlay();
+      c.getContext('2d').putImageData(snap.data, 0, 0);
+      if (sizeChanged) requestAnimationFrame(fitCanvas);
+    },
+    [fitCanvas, syncOverlaySize, clearOverlay]
+  );
+
+  const undo = useCallback(() => {
+    if (histIdx <= 0) {
+      notify(t.toastNothingUndo);
+      return;
+    }
+    const nextIdx = histIdx - 1;
+    setHistIdx(nextIdx);
+    restoreSnapshot(history[nextIdx]);
+    setCropRect(null);
+  }, [histIdx, history, restoreSnapshot, notify, t]);
+
+  const redo = useCallback(() => {
+    if (histIdx >= history.length - 1) return;
+    const nextIdx = histIdx + 1;
+    setHistIdx(nextIdx);
+    restoreSnapshot(history[nextIdx]);
+    setCropRect(null);
+  }, [histIdx, history, restoreSnapshot]);
+
+  useEffect(() => {
+    let mounted = true;
+    (async () => {
+      const src = item.result || (await fileToDataURL(item.file));
+      const img = await loadImage(src);
+      if (!mounted) return;
+      origImgRef.current = img;
+
+      const c = canvasRef.current;
+      c.width = img.naturalWidth || img.width;
+      c.height = img.naturalHeight || img.height;
+      syncOverlaySize();
+      const ctx = c.getContext('2d');
+      ctx.drawImage(img, 0, 0);
+
+      const d = ctx.getImageData(0, 0, 1, 1).data;
+      if (d[3] > 200) {
+        const hex =
+          '#' +
+          [d[0], d[1], d[2]]
+            .map((v) => v.toString(16).padStart(2, '0'))
+            .join('');
+        setBgColor(hex);
+        setSmartColor(hex);
+      }
+
+      const initialSnap = {
+        w: c.width,
+        h: c.height,
+        data: ctx.getImageData(0, 0, c.width, c.height),
+      };
+      setHistory([initialSnap]);
+      setHistIdx(0);
+      requestAnimationFrame(fitCanvas);
+    })();
+    return () => {
+      mounted = false;
+    };
+  }, [item, fitCanvas, syncOverlaySize]);
+
+  useEffect(() => {
+    clearOverlay();
+    if (tool === 'crop') {
+      const c = canvasRef.current;
+      if (!c) return;
+      let cw = c.width;
+      let ch = c.height;
+      if (cropAspect !== 'free') {
+        const [aw, ah] = cropAspect.split(':').map(Number);
+        const ratio = aw / ah;
+        if (cw / ch > ratio) cw = ch * ratio;
+        else ch = cw / ratio;
+      }
+      setCropRect({
+        x: Math.round((c.width - cw) / 2),
+        y: Math.round((c.height - ch) / 2),
+        w: Math.round(cw),
+        h: Math.round(ch),
+      });
     } else {
-      notify('Нічого скасовувати');
-    }
-  }, [histIndex, restoreSnapshot, notify]);
-
-  const handleRedo = useCallback(() => {
-    if (histIndex < historyRef.current.length - 1) {
       setCropRect(null);
-      restoreSnapshot(histIndex + 1);
     }
-  }, [histIndex, restoreSnapshot]);
+  }, [tool, cropAspect, clearOverlay]);
 
-  const handleReset = () => {
-    if (historyRef.current.length > 0) {
-      setCropRect(null);
-      restoreSnapshot(0);
-      notify('Скинуто до оригіналу');
-    }
-  };
-
-  // Apply crop function (used by button and Enter key)
   const applyCrop = useCallback(() => {
     const c = canvasRef.current;
-    const oc = overlayCanvasRef.current;
-    if (!c || !oc || !cropRect) return;
-    const { x, y, w, h } = cropRect;
+    if (!c || !cropRect || cropRect.w < 8 || cropRect.h < 8) return;
+    const rx = Math.max(0, Math.round(cropRect.x));
+    const ry = Math.max(0, Math.round(cropRect.y));
+    const rw = Math.min(c.width - rx, Math.round(cropRect.w));
+    const rh = Math.min(c.height - ry, Math.round(cropRect.h));
+    if (rw < 4 || rh < 4) return;
+
     const tmp = document.createElement('canvas');
-    tmp.width = Math.max(1, Math.round(w));
-    tmp.height = Math.max(1, Math.round(h));
-    tmp.getContext('2d').drawImage(c, Math.round(-x), Math.round(-y));
+    tmp.width = rw;
+    tmp.height = rh;
+    tmp.getContext('2d').drawImage(c, rx, ry, rw, rh, 0, 0, rw, rh);
 
-    c.width = tmp.width;
-    c.height = tmp.height;
-    oc.width = tmp.width;
-    oc.height = tmp.height;
-    setCanvasSize({ w: tmp.width, h: tmp.height });
-
-    const ctx = c.getContext('2d');
-    ctx.clearRect(0, 0, c.width, c.height);
-    ctx.drawImage(tmp, 0, 0);
+    c.width = rw;
+    c.height = rh;
+    syncOverlaySize();
+    c.getContext('2d').drawImage(tmp, 0, 0);
 
     setCropRect(null);
-    setActiveTool(null);
-    fitToScreen(c.width, c.height);
-    pushHistory();
-    notify('Кадрування застосовано', 'ok');
-  }, [cropRect, fitToScreen, pushHistory, notify]);
+    setTool(null);
+    pushSnapshot();
+    requestAnimationFrame(fitCanvas);
+    notify(t.toastCropApplied, 'ok');
+  }, [cropRect, pushSnapshot, fitCanvas, notify, syncOverlaySize, t]);
 
-  // Keyboard shortcuts
   useEffect(() => {
     const onKeyDown = (e) => {
-      if (e.key === 'Alt') {
-        e.preventDefault();
-        setAltPressed(true);
-      }
+      if (e.key === 'Alt') setAltHeld(true);
       const tag = document.activeElement?.tagName;
       if (tag === 'INPUT' || tag === 'TEXTAREA') return;
 
-      if (e.code === 'Space' && !e.repeat) {
+      if (e.code === 'Space') {
         e.preventDefault();
-        setSpacePressed(true);
+        spaceDown.current = true;
       }
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') {
         e.preventDefault();
-        if (e.shiftKey) handleRedo();
-        else handleUndo();
+        if (e.shiftKey) redo();
+        else undo();
       } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'y') {
         e.preventDefault();
-        handleRedo();
+        redo();
       } else if (e.key === '[') {
         setBrushSize((s) => Math.max(2, s - 4));
       } else if (e.key === ']') {
         setBrushSize((s) => Math.min(180, s + 4));
-      } else if (e.key === 'Enter' && cropRect) {
+      } else if (e.key === 'Enter' && tool === 'crop' && cropRect) {
         e.preventDefault();
         applyCrop();
       } else if (e.key === 'Escape') {
-        if (cropRect) {
-          setCropRect(null);
-          setActiveTool(null);
-        } else if (eyedropperTarget) {
-          setEyedropperTarget(null);
-        } else if (activeTool) {
-          setActiveTool(null);
-        } else {
-          onClose();
-        }
+        if (pickingFor) setPickingFor(null);
+        else if (tool) {
+          setTool(null);
+          clearOverlay();
+        } else onClose();
       }
     };
     const onKeyUp = (e) => {
-      if (e.code === 'Space') setSpacePressed(false);
-      if (e.key === 'Alt') setAltPressed(false);
-    };
-    const onBlur = () => {
-      setAltPressed(false);
-      setSpacePressed(false);
+      if (e.code === 'Space') spaceDown.current = false;
+      if (e.key === 'Alt') setAltHeld(false);
     };
     window.addEventListener('keydown', onKeyDown);
     window.addEventListener('keyup', onKeyUp);
-    window.addEventListener('blur', onBlur);
     return () => {
       window.removeEventListener('keydown', onKeyDown);
       window.removeEventListener('keyup', onKeyUp);
-      window.removeEventListener('blur', onBlur);
     };
-  }, [handleUndo, handleRedo, cropRect, activeTool, eyedropperTarget, applyCrop, onClose]);
+  }, [undo, redo, tool, cropRect, pickingFor, onClose, applyCrop, clearOverlay]);
 
   useEffect(() => {
-    const oc = overlayCanvasRef.current;
-    if (oc) oc.getContext('2d').clearRect(0, 0, oc.width, oc.height);
-  }, [activeTool, wandTol, wandContiguous]);
-
-  // Zoom around pivot
-  const zoomAt = (newScale, pivotX, pivotY) => {
-    const wrap = wrapRef.current;
-    if (!wrap) return;
-    const clamped = Math.max(0.1, Math.min(8, newScale));
-    const px = pivotX !== undefined ? pivotX : wrap.clientWidth / 2;
-    const py = pivotY !== undefined ? pivotY : wrap.clientHeight / 2;
-    const ratio = clamped / scale;
-    setOffset((prev) => ({
-      x: px - (px - prev.x) * ratio,
-      y: py - (py - prev.y) * ratio,
-    }));
-    setScale(clamped);
-  };
-
-  const stepZoom = (dir) => {
-    let bestIdx = 0,
-      bestDiff = 999;
-    ZOOM_STEPS.forEach((v, i) => {
-      const d = Math.abs(v - scale);
-      if (d < bestDiff) {
-        bestDiff = d;
-        bestIdx = i;
-      }
-    });
-    const nextIdx = Math.max(0, Math.min(ZOOM_STEPS.length - 1, bestIdx + dir));
-    zoomAt(ZOOM_STEPS[nextIdx]);
-  };
-
-  useEffect(() => {
-    const wrap = wrapRef.current;
-    if (!wrap) return;
+    const st = stageRef.current;
+    if (!st) return undefined;
     const onWheel = (e) => {
       e.preventDefault();
-      const rect = wrap.getBoundingClientRect();
-      const mx = e.clientX - rect.left;
-      const my = e.clientY - rect.top;
-      const factor = e.deltaY < 0 ? 1.14 : 0.88;
-      zoomAt(scale * factor, mx, my);
+      const rect = st.getBoundingClientRect();
+      const cx = e.clientX - rect.left;
+      const cy = e.clientY - rect.top;
+      const factor = e.deltaY < 0 ? 1.13 : 1 / 1.13;
+      zoomAtPoint(zoom * factor, cx, cy);
     };
-    wrap.addEventListener('wheel', onWheel, { passive: false });
-    return () => wrap.removeEventListener('wheel', onWheel);
-  });
+    st.addEventListener('wheel', onWheel, { passive: false });
+    return () => st.removeEventListener('wheel', onWheel);
+  }, [zoom, zoomAtPoint]);
 
-  const screenToCanvas = (clientX, clientY) => {
-    const wrap = wrapRef.current;
-    if (!wrap) return { x: 0, y: 0 };
-    const rect = wrap.getBoundingClientRect();
+  const clientToCanvas = (clientX, clientY) => {
+    const st = stageRef.current;
+    const rect = st.getBoundingClientRect();
     return {
-      x: (clientX - rect.left - offset.x) / scale,
-      y: (clientY - rect.top - offset.y) / scale,
+      x: (clientX - rect.left - pan.x) / zoom,
+      y: (clientY - rect.top - pan.y) / zoom,
     };
   };
 
-  const sampleCanvasHex = (cx, cy) => {
+  const computeWandMask = (sx, sy) => {
     const c = canvasRef.current;
-    const ix = Math.floor(cx),
-      iy = Math.floor(cy);
-    if (!c || ix < 0 || iy < 0 || ix >= c.width || iy >= c.height) return null;
-    const px = c.getContext('2d').getImageData(ix, iy, 1, 1).data;
-    if (px[3] === 0) return null;
-    return (
-      '#' +
-      [px[0], px[1], px[2]].map((v) => v.toString(16).padStart(2, '0')).join('')
-    );
-  };
-
-  const computeWandMask = (cx, cy) => {
-    const c = canvasRef.current;
-    if (!c) return null;
-    const w = c.width,
-      h = c.height;
-    const x = Math.floor(cx),
-      y = Math.floor(cy);
-    if (x < 0 || y < 0 || x >= w || y >= h) return null;
-
+    const w = c.width;
+    const h = c.height;
+    if (sx < 0 || sy < 0 || sx >= w || sy >= h) return null;
     const d = c.getContext('2d').getImageData(0, 0, w, h).data;
-    const si = (y * w + x) * 4;
-    if (d[si + 3] === 0) return null;
+    const si = (sy * w + sx) * 4;
+    if (d[si + 3] < 10) return null;
 
-    const sr = d[si],
-      sg = d[si + 1],
-      sb = d[si + 2];
-    const tolSq = wandTol * wandTol;
-    const matches = (i4) => {
+    const sr = d[si];
+    const sg = d[si + 1];
+    const sb = d[si + 2];
+    const tolSq = wandTol * wandTol * 3;
+    const match = (i4) => {
       if (d[i4 + 3] === 0) return false;
-      const dr = d[i4] - sr,
-        dg = d[i4 + 1] - sg,
-        db = d[i4 + 2] - sb;
+      const dr = d[i4] - sr;
+      const dg = d[i4 + 1] - sg;
+      const db = d[i4 + 2] - sb;
       return dr * dr + dg * dg + db * db <= tolSq;
     };
 
     const mask = new Uint8Array(w * h);
-    if (wandContiguous) {
-      const queue = new Int32Array(w * h);
-      let head = 0,
-        tail = 0;
-      const startIdx = y * w + x;
-      mask[startIdx] = 1;
-      queue[tail++] = startIdx;
+    if (wandContig) {
+      const q = new Int32Array(w * h);
+      let head = 0;
+      let tail = 0;
+      const start = sy * w + sx;
+      mask[start] = 1;
+      q[tail++] = start;
       while (head < tail) {
-        const idx = queue[head++];
-        const x0 = idx % w;
-        const nbs = [idx - 1, idx + 1, idx - w, idx + w];
+        const cur = q[head++];
+        const cx = cur % w;
+        const nbs = [cur - 1, cur + 1, cur - w, cur + w];
         for (let k = 0; k < 4; k++) {
           const n = nbs[k];
           if (n < 0 || n >= w * h) continue;
-          if (Math.abs((n % w) - x0) > 1) continue;
-          if (!mask[n] && matches(n * 4)) {
+          if (Math.abs((n % w) - cx) > 1) continue;
+          if (!mask[n] && match(n * 4)) {
             mask[n] = 1;
-            queue[tail++] = n;
+            q[tail++] = n;
           }
         }
       }
     } else {
       for (let i = 0; i < w * h; i++) {
-        if (matches(i * 4)) mask[i] = 1;
+        if (match(i * 4)) mask[i] = 1;
       }
     }
     return mask;
   };
 
-  const previewWandHover = (cx, cy) => {
-    const oc = overlayCanvasRef.current;
-    if (!oc) return;
-    const octx = oc.getContext('2d');
-    octx.clearRect(0, 0, oc.width, oc.height);
-    if (oc.width * oc.height > 2600000) return;
-
-    const mask = computeWandMask(cx, cy);
+  const renderWandPreview = (sx, sy) => {
+    const ov = overlayRef.current;
+    if (!ov) return;
+    const ctx = ov.getContext('2d');
+    const w = ov.width;
+    const h = ov.height;
+    ctx.clearRect(0, 0, w, h);
+    const mask = computeWandMask(sx, sy);
     if (!mask) return;
-    const imgData = octx.createImageData(oc.width, oc.height);
+
+    const imgData = ctx.createImageData(w, h);
     const od = imgData.data;
-    for (let i = 0; i < mask.length; i++) {
-      if (mask[i]) {
-        const i4 = i * 4;
-        od[i4] = 248;
-        od[i4 + 1] = 80;
-        od[i4 + 2] = 96;
-        od[i4 + 3] = 115;
+    for (let i = 0; i < w * h; i++) {
+      if (!mask[i]) continue;
+      const x = i % w;
+      const y = (i / w) | 0;
+      const isBorder =
+        x === 0 ||
+        x === w - 1 ||
+        y === 0 ||
+        y === h - 1 ||
+        !mask[i - 1] ||
+        !mask[i + 1] ||
+        !mask[i - w] ||
+        !mask[i + w];
+
+      const p = i * 4;
+      if (isBorder) {
+        od[p] = 255;
+        od[p + 1] = 255;
+        od[p + 2] = 255;
+        od[p + 3] = 235;
+      } else {
+        od[p] = 220;
+        od[p + 1] = 38;
+        od[p + 2] = 38;
+        od[p + 3] = 95;
       }
     }
-    octx.putImageData(imgData, 0, 0);
+    ctx.putImageData(imgData, 0, 0);
   };
 
-  const applyWandErase = (cx, cy) => {
+  const runMagicWand = (sx, sy) => {
     const c = canvasRef.current;
-    const oc = overlayCanvasRef.current;
-    if (!c) return;
-    const mask = computeWandMask(cx, cy);
+    const w = c.width;
+    const h = c.height;
+    const mask = computeWandMask(sx, sy);
     if (!mask) return;
 
-    const w = c.width,
-      h = c.height;
     const ctx = c.getContext('2d');
     const imgData = ctx.getImageData(0, 0, w, h);
     const d = imgData.data;
 
     if (wandSmooth > 0) {
-      const blur = new Float32Array(w * h);
+      const r = wandSmooth;
       for (let y = 0; y < h; y++) {
         for (let x = 0; x < w; x++) {
-          let s = 0,
-            cnt = 0;
-          for (let dy = -wandSmooth; dy <= wandSmooth; dy++) {
+          let sum = 0;
+          let cnt = 0;
+          for (let dy = -r; dy <= r; dy++) {
             const ny = y + dy;
             if (ny < 0 || ny >= h) continue;
-            for (let dx = -wandSmooth; dx <= wandSmooth; dx++) {
+            for (let dx = -r; dx <= r; dx++) {
               const nx = x + dx;
               if (nx >= 0 && nx < w) {
-                s += mask[ny * w + nx];
+                sum += mask[ny * w + nx];
                 cnt++;
               }
             }
           }
-          blur[y * w + x] = s / cnt;
+          const ratio = sum / cnt;
+          if (ratio > 0.04) {
+            const idx = (y * w + x) * 4 + 3;
+            d[idx] = Math.round(d[idx] * (1 - ratio));
+          }
         }
-      }
-      for (let i = 0; i < w * h; i++) {
-        if (blur[i] > 0.04) d[i * 4 + 3] = Math.round(d[i * 4 + 3] * (1 - blur[i]));
       }
     } else {
       for (let i = 0; i < w * h; i++) {
@@ -481,1025 +481,970 @@ export default function EditorModal({ item, type, onClose, onSave, notify }) {
     }
 
     ctx.putImageData(imgData, 0, 0);
-    if (oc) oc.getContext('2d').clearRect(0, 0, oc.width, oc.height);
-    pushHistory();
+    removeSmallAlphaIslands(c, 0.0015);
+    clearOverlay();
+    pushSnapshot();
   };
 
-  const eraseStandardStroke = (fromPt, toPt) => {
+  const eraseSegment = (p1, p2) => {
     const c = canvasRef.current;
-    if (!c) return;
     const ctx = c.getContext('2d');
-    ctx.save();
-    ctx.globalCompositeOperation = 'destination-out';
-    ctx.lineCap = 'round';
-    ctx.lineJoin = 'round';
-    ctx.lineWidth = brushSize;
-    ctx.beginPath();
-    ctx.moveTo(fromPt.x, fromPt.y);
-    ctx.lineTo(toPt.x, toPt.y);
-    ctx.stroke();
-    ctx.restore();
-  };
+    const rad = brushSize / 2;
 
-  const eraseSmartColorStroke = (fromPt, toPt) => {
-    const c = canvasRef.current;
-    if (!c) return;
-    const ctx = c.getContext('2d');
-    const r = brushSize / 2;
-    const { r: tr, g: tg, b: tb } = hexToRgb(smartColor);
+    if (tool === 'eraser') {
+      ctx.save();
+      ctx.globalCompositeOperation = 'destination-out';
+      ctx.lineCap = 'round';
+      ctx.lineJoin = 'round';
+      ctx.lineWidth = brushSize;
+      ctx.beginPath();
+      ctx.moveTo(p1.x, p1.y);
+      ctx.lineTo(p2.x, p2.y);
+      ctx.stroke();
+      ctx.restore();
+      return;
+    }
 
-    const dx = toPt.x - fromPt.x;
-    const dy = toPt.y - fromPt.y;
-    const dist = Math.hypot(dx, dy);
-    const stepSize = Math.max(1, r * 0.28);
-    const steps = Math.max(1, Math.ceil(dist / stepSize));
+    if (tool === 'smart') {
+      const tr = parseInt(smartColor.slice(1, 3), 16);
+      const tg = parseInt(smartColor.slice(3, 5), 16);
+      const tb = parseInt(smartColor.slice(5, 7), 16);
+      const distLen = Math.hypot(p2.x - p1.x, p2.y - p1.y);
+      const steps = Math.max(1, Math.ceil(distLen / Math.max(1.5, rad * 0.3)));
 
-    const minX = Math.max(0, Math.floor(Math.min(fromPt.x, toPt.x) - r - 2));
-    const minY = Math.max(0, Math.floor(Math.min(fromPt.y, toPt.y) - r - 2));
-    const maxX = Math.min(c.width, Math.ceil(Math.max(fromPt.x, toPt.x) + r + 2));
-    const maxY = Math.min(c.height, Math.ceil(Math.max(fromPt.y, toPt.y) + r + 2));
-    const bw = maxX - minX;
-    const bh = maxY - minY;
-    if (bw <= 0 || bh <= 0) return;
+      const minX = Math.max(0, Math.floor(Math.min(p1.x, p2.x) - rad - 2));
+      const minY = Math.max(0, Math.floor(Math.min(p1.y, p2.y) - rad - 2));
+      const maxX = Math.min(c.width - 1, Math.ceil(Math.max(p1.x, p2.x) + rad + 2));
+      const maxY = Math.min(c.height - 1, Math.ceil(Math.max(p1.y, p2.y) + rad + 2));
+      const bw = maxX - minX + 1;
+      const bh = maxY - minY + 1;
+      if (bw <= 0 || bh <= 0) return;
 
-    const imgData = ctx.getImageData(minX, minY, bw, bh);
-    const d = imgData.data;
-    const rSq = r * r;
-    const innerTol = smartTol * 0.78;
-    const outerTol = smartTol * 1.18;
+      const imgData = ctx.getImageData(minX, minY, bw, bh);
+      const d = imgData.data;
 
-    for (let s = 0; s <= steps; s++) {
-      const t = steps === 0 ? 0 : s / steps;
-      const cx = fromPt.x + dx * t;
-      const cy = fromPt.y + dy * t;
+      for (let s = 0; s <= steps; s++) {
+        const tVal = s / steps;
+        const cx = p1.x + (p2.x - p1.x) * tVal;
+        const cy = p1.y + (p2.y - p1.y) * tVal;
 
-      const x0 = Math.max(minX, Math.floor(cx - r));
-      const y0 = Math.max(minY, Math.floor(cy - r));
-      const x1 = Math.min(maxX - 1, Math.ceil(cx + r));
-      const y1 = Math.min(maxY - 1, Math.ceil(cy + r));
+        const y0 = Math.max(minY, Math.floor(cy - rad));
+        const y1 = Math.min(maxY, Math.ceil(cy + rad));
+        const x0 = Math.max(minX, Math.floor(cx - rad));
+        const x1 = Math.min(maxX, Math.ceil(cx + rad));
 
-      for (let py = y0; py <= y1; py++) {
-        const dyPx = py - cy;
-        for (let px = x0; px <= x1; px++) {
-          const dxPx = px - cx;
-          const dSq = dxPx * dxPx + dyPx * dyPx;
-          if (dSq > rSq) continue;
+        for (let py = y0; py <= y1; py++) {
+          for (let px = x0; px <= x1; px++) {
+            const spatialDist = Math.hypot(px - cx, py - cy);
+            if (spatialDist > rad) continue;
 
-          const idx = ((py - minY) * bw + (px - minX)) * 4;
-          if (d[idx + 3] === 0) continue;
+            const idx = ((py - minY) * bw + (px - minX)) * 4;
+            if (d[idx + 3] === 0) continue;
 
-          const cr = d[idx] - tr;
-          const cg = d[idx + 1] - tg;
-          const cb = d[idx + 2] - tb;
-          const cDist = Math.sqrt(cr * cr + cg * cg + cb * cb);
-
-          if (cDist <= outerTol) {
-            const radialFactor =
-              dSq > rSq * 0.64 ? 1 - (Math.sqrt(dSq) - r * 0.8) / (r * 0.2) : 1;
-            const colorFactor =
-              cDist <= innerTol
-                ? 1
-                : 1 - (cDist - innerTol) / Math.max(1, outerTol - innerTol);
-            const strength = Math.max(0, Math.min(1, radialFactor * colorFactor));
-            d[idx + 3] = Math.round(d[idx + 3] * (1 - strength));
+            const colorDist = Math.sqrt(
+              (d[idx] - tr) ** 2 + (d[idx + 1] - tg) ** 2 + (d[idx + 2] - tb) ** 2
+            );
+            if (colorDist <= smartTol) {
+              const colorStrength =
+                colorDist < smartTol * 0.65
+                  ? 1
+                  : 1 - (colorDist - smartTol * 0.65) / (smartTol * 0.35);
+              const radialStrength =
+                spatialDist < rad * 0.65
+                  ? 1
+                  : 1 - (spatialDist - rad * 0.65) / (rad * 0.35);
+              const eraseFactor = Math.min(1, colorStrength * radialStrength);
+              d[idx + 3] = Math.round(d[idx + 3] * (1 - eraseFactor));
+            }
           }
         }
       }
+      ctx.putImageData(imgData, minX, minY);
     }
-
-    ctx.putImageData(imgData, minX, minY);
   };
 
-  const onWrapMouseDown = (e) => {
-    if (
-      e.button === 1 ||
-      (e.button === 0 && (spacePressed || (!activeTool && !eyedropperTarget)))
-    ) {
-      e.preventDefault();
-      isPanningRef.current = true;
-      panStartRef.current = { x: e.clientX, y: e.clientY, ox: offset.x, oy: offset.y };
+  const samplePixelHex = (pt) => {
+    const c = canvasRef.current;
+    const ix = Math.floor(pt.x);
+    const iy = Math.floor(pt.y);
+    if (ix < 0 || iy < 0 || ix >= c.width || iy >= c.height) return null;
+    const p = c.getContext('2d').getImageData(ix, iy, 1, 1).data;
+    if (p[3] < 10) return null;
+    return (
+      '#' +
+      [p[0], p[1], p[2]]
+        .map((v) => v.toString(16).padStart(2, '0'))
+        .join('')
+    );
+  };
+
+  const handleStageMouseDown = (e) => {
+    if (e.button === 1 || spaceDown.current || (!tool && !pickingFor)) {
+      isPanning.current = true;
+      panOrigin.current = { mx: e.clientX, my: e.clientY, px: pan.x, py: pan.y };
       return;
     }
 
-    if (e.button !== 0) return;
-    const pt = screenToCanvas(e.clientX, e.clientY);
+    const pt = clientToCanvas(e.clientX, e.clientY);
 
-    if (eyedropperTarget) {
-      const hex = sampleCanvasHex(pt.x, pt.y);
+    if (pickingFor || (e.altKey && (tool === 'smart' || tool === 'eraser'))) {
+      const hex = samplePixelHex(pt);
       if (hex) {
-        if (eyedropperTarget === 'bg') setBgColor(hex);
-        else setSmartColor(hex);
-        notify(`Вибрано колір: ${hex}`, 'ok');
-      }
-      setEyedropperTarget(null);
-      return;
-    }
-
-    if ((e.altKey || altPressed) && (activeTool === 'smart_eraser' || activeTool === 'eraser')) {
-      e.preventDefault();
-      const hex = sampleCanvasHex(pt.x, pt.y);
-      if (hex) {
-        setSmartColor(hex);
-        if (activeTool !== 'smart_eraser') setActiveTool('smart_eraser');
-        notify(`Розумна гумка — колір ${hex}`, 'ok');
+        if (pickingFor === 'bg') setBgColor(hex);
+        else {
+          setSmartColor(hex);
+          if (tool === 'eraser') setTool('smart');
+        }
+        notify(t.toastColorPicked(hex), 'ok');
       } else {
-        notify('Клікніть на непрозорий піксель для вибору кольору');
+        notify(t.toastPickOpaque, 'err');
       }
+      setPickingFor(null);
       return;
     }
 
-    if (activeTool === 'wand') {
-      applyWandErase(pt.x, pt.y);
-    } else if (activeTool === 'eraser') {
-      isPaintingRef.current = true;
-      lastPaintPtRef.current = pt;
-      eraseStandardStroke(pt, pt);
-    } else if (activeTool === 'smart_eraser') {
-      isPaintingRef.current = true;
-      lastPaintPtRef.current = pt;
-      eraseSmartColorStroke(pt, pt);
+    if (tool === 'wand') {
+      runMagicWand(Math.floor(pt.x), Math.floor(pt.y));
+      return;
+    }
+
+    if (tool === 'eraser' || tool === 'smart') {
+      isErasing.current = true;
+      lastErasePt.current = pt;
+      eraseSegment(pt, pt);
     }
   };
 
-  const onWrapMouseMove = (e) => {
-    const wrap = wrapRef.current;
-    if (wrap) {
-      const r = wrap.getBoundingClientRect();
-      setCursorPos({ x: e.clientX - r.left, y: e.clientY - r.top });
-    }
+  const handleStageMouseMove = (e) => {
+    const st = stageRef.current;
+    if (!st) return;
+    const rect = st.getBoundingClientRect();
+    setCursorPos({ x: e.clientX - rect.left, y: e.clientY - rect.top });
 
-    if (isPanningRef.current) {
-      setOffset({
-        x: panStartRef.current.ox + (e.clientX - panStartRef.current.x),
-        y: panStartRef.current.oy + (e.clientY - panStartRef.current.y),
+    if (isPanning.current) {
+      setPan({
+        x: panOrigin.current.px + (e.clientX - panOrigin.current.mx),
+        y: panOrigin.current.py + (e.clientY - panOrigin.current.my),
       });
       return;
     }
 
-    if (cropDragRef.current && cropRect) {
-      handleCropDragMove(e);
+    if (isErasing.current && lastErasePt.current) {
+      const pt = clientToCanvas(e.clientX, e.clientY);
+      eraseSegment(lastErasePt.current, pt);
+      lastErasePt.current = pt;
       return;
     }
 
-    const pt = screenToCanvas(e.clientX, e.clientY);
+    if (tool === 'wand' && !pickingFor) {
+      const pt = clientToCanvas(e.clientX, e.clientY);
+      if (wandHoverRaf.current) cancelAnimationFrame(wandHoverRaf.current);
+      wandHoverRaf.current = requestAnimationFrame(() => {
+        renderWandPreview(Math.floor(pt.x), Math.floor(pt.y));
+      });
+      return;
+    }
 
-    if (isPaintingRef.current) {
-      if (activeTool === 'eraser') {
-        eraseStandardStroke(lastPaintPtRef.current || pt, pt);
-        lastPaintPtRef.current = pt;
-      } else if (activeTool === 'smart_eraser') {
-        eraseSmartColorStroke(lastPaintPtRef.current || pt, pt);
-        lastPaintPtRef.current = pt;
+    if (cropAction.current && cropRect) {
+      const c = canvasRef.current;
+      const act = cropAction.current;
+      const dx = (e.clientX - act.startMx) / zoom;
+      const dy = (e.clientY - act.startMy) / zoom;
+      const s = act.startRect;
+
+      if (act.type === 'move') {
+        const nx = Math.max(0, Math.min(c.width - s.w, s.x + dx));
+        const ny = Math.max(0, Math.min(c.height - s.h, s.y + dy));
+        setCropRect({ ...s, x: nx, y: ny });
+      } else {
+        const dir = act.type;
+        let ratio = null;
+        if (cropAspect !== 'free') {
+          const [aw, ah] = cropAspect.split(':').map(Number);
+          ratio = aw / ah;
+        } else if (e.shiftKey) {
+          ratio = 1;
+        }
+
+        if (e.altKey) {
+          const cx = s.x + s.w / 2;
+          const cy = s.y + s.h / 2;
+          let nw = s.w;
+          let nh = s.h;
+          if (dir.includes('e')) nw = s.w + dx * 2;
+          if (dir.includes('w')) nw = s.w - dx * 2;
+          if (dir.includes('s')) nh = s.h + dy * 2;
+          if (dir.includes('n')) nh = s.h - dy * 2;
+
+          nw = Math.max(24, nw);
+          nh = Math.max(24, nh);
+
+          if (ratio) {
+            if (dir === 'n' || dir === 's') nw = nh * ratio;
+            else nh = nw / ratio;
+          }
+
+          const maxHalfW = Math.min(cx, c.width - cx);
+          const maxHalfH = Math.min(cy, c.height - cy);
+          if (nw / 2 > maxHalfW) {
+            nw = maxHalfW * 2;
+            if (ratio) nh = nw / ratio;
+          }
+          if (nh / 2 > maxHalfH) {
+            nh = maxHalfH * 2;
+            if (ratio) nw = nh * ratio;
+          }
+          setCropRect({
+            x: cx - nw / 2,
+            y: cy - nh / 2,
+            w: Math.max(20, nw),
+            h: Math.max(20, nh),
+          });
+        } else {
+          let left = s.x;
+          let top = s.y;
+          let right = s.x + s.w;
+          let bottom = s.y + s.h;
+
+          if (dir.includes('e')) right = Math.min(c.width, Math.max(left + 24, right + dx));
+          if (dir.includes('w')) left = Math.max(0, Math.min(right - 24, left + dx));
+          if (dir.includes('s')) bottom = Math.min(c.height, Math.max(top + 24, bottom + dy));
+          if (dir.includes('n')) top = Math.max(0, Math.min(bottom - 24, top + dy));
+
+          let nw = right - left;
+          let nh = bottom - top;
+
+          if (ratio) {
+            if (dir === 'n' || dir === 's') {
+              nw = nh * ratio;
+              const cx = (left + right) / 2;
+              left = cx - nw / 2;
+              right = cx + nw / 2;
+            } else {
+              nh = nw / ratio;
+              if (dir.includes('n')) top = bottom - nh;
+              else bottom = top + nh;
+            }
+
+            if (left < 0) {
+              left = 0;
+              nw = right - left;
+              nh = nw / ratio;
+            }
+            if (right > c.width) {
+              right = c.width;
+              nw = right - left;
+              nh = nw / ratio;
+            }
+            if (top < 0) {
+              top = 0;
+              nh = bottom - top;
+              nw = nh * ratio;
+            }
+            if (bottom > c.height) {
+              bottom = c.height;
+              nh = bottom - top;
+              nw = nh * ratio;
+            }
+
+            if (dir.includes('w')) left = right - nw;
+            else if (dir.includes('e')) right = left + nw;
+            if (dir.includes('n')) top = bottom - nh;
+            else bottom = top + nh;
+          }
+
+          setCropRect({
+            x: left,
+            y: top,
+            w: Math.max(20, right - left),
+            h: Math.max(20, bottom - top),
+          });
+        }
       }
-    } else if (activeTool === 'wand' && !spacePressed) {
-      previewWandHover(pt.x, pt.y);
     }
   };
 
-  const onWrapMouseUp = () => {
-    if (isPanningRef.current) isPanningRef.current = false;
-    if (isPaintingRef.current) {
-      isPaintingRef.current = false;
-      lastPaintPtRef.current = null;
-      pushHistory();
+  const handleStageMouseUp = () => {
+    isPanning.current = false;
+    cropAction.current = null;
+    if (isErasing.current) {
+      isErasing.current = false;
+      lastErasePt.current = null;
+      pushSnapshot();
     }
-    if (cropDragRef.current) cropDragRef.current = null;
   };
 
-  const handleStandardizeBust = async () => {
+  const handleAutoBustAlign = async () => {
     const c = canvasRef.current;
-    const oc = overlayCanvasRef.current;
-    if (!c || !oc) return;
-    setCropRect(null);
-    const stdUrl = await standardizePlayerPortrait(c.toDataURL('image/png'), {
-      removeBg: true,
+    const alignedUrl = await standardizePortrait(c.toDataURL('image/png'), {
+      removeBg: false,
       autoBustCrop: true,
-      bgTolerance: wandTol,
     });
-    const img = await loadImage(stdUrl);
+    const img = await loadImage(alignedUrl);
     c.width = img.width;
     c.height = img.height;
-    oc.width = img.width;
-    oc.height = img.height;
-    setCanvasSize({ w: img.width, h: img.height });
-    const ctx = c.getContext('2d');
-    ctx.clearRect(0, 0, c.width, c.height);
-    ctx.drawImage(img, 0, 0);
-    fitToScreen(c.width, c.height);
-    pushHistory();
-    notify('Портрет вирівняно по груди (1024×1024)', 'ok');
+    syncOverlaySize();
+    c.getContext('2d').drawImage(img, 0, 0);
+    pushSnapshot();
+    requestAnimationFrame(fitCanvas);
+    notify(t.toastAlignedChest, 'ok');
   };
 
-  const handleAutoTrim = async () => {
+  const handleTightSquareTrim = () => {
     const c = canvasRef.current;
-    const oc = overlayCanvasRef.current;
-    if (!c || !oc) return;
-    setCropRect(null);
-    const trimmedURL = await autoTrimDataURL(
-      c.toDataURL('image/png'),
-      'transparent',
-      type === 'logo',
-      0
-    );
-    const img = await loadImage(trimmedURL);
-    const side = type === 'player' ? 1024 : Math.max(img.width, img.height);
-    c.width = side;
-    c.height = side;
-    oc.width = side;
-    oc.height = side;
-    setCanvasSize({ w: side, h: side });
-    const ctx = c.getContext('2d');
-    ctx.clearRect(0, 0, side, side);
-    ctx.imageSmoothingEnabled = true;
-    ctx.imageSmoothingQuality = 'high';
+    removeSmallAlphaIslands(c, 0.0015);
+    const w = c.width;
+    const h = c.height;
+    const d = c.getContext('2d').getImageData(0, 0, w, h).data;
+    const hasAlpha = d[3] < 40 || d[(w - 1) * 4 + 3] < 40;
 
-    if (type === 'player') {
-      // Full-bleed 1:1 cover so shoulders and bottom fill the frame without empty margins
-      const coverScale = Math.max(side / img.width, side / img.height);
-      const dw = Math.round(img.width * coverScale);
-      const dh = Math.round(img.height * coverScale);
-      const ox = Math.round((side - dw) / 2);
-      const oy = 0;
-      ctx.drawImage(img, ox, oy, dw, dh);
-    } else {
-      const ox = Math.round((side - img.width) / 2);
-      const oy = Math.round((side - img.height) / 2);
-      ctx.drawImage(img, ox, oy);
+    let minX = w;
+    let maxX = -1;
+    let minY = h;
+    let maxY = -1;
+    for (let y = 0; y < h; y++) {
+      let rowHits = 0;
+      let rMin = w;
+      let rMax = -1;
+      for (let x = 0; x < w; x++) {
+        const i = (y * w + x) * 4;
+        const fg = hasAlpha
+          ? d[i + 3] > 32
+          : !(d[i] > 243 && d[i + 1] > 243 && d[i + 2] > 243) && d[i + 3] > 32;
+        if (fg) {
+          rowHits++;
+          if (x < rMin) rMin = x;
+          if (x > rMax) rMax = x;
+        }
+      }
+      if (rowHits >= 2) {
+        if (y < minY) minY = y;
+        if (y > maxY) maxY = y;
+        if (rMin < minX) minX = rMin;
+        if (rMax > maxX) maxX = rMax;
+      }
     }
 
-    fitToScreen(side, side);
-    pushHistory();
-    notify('Пусті краї щільно підрізано (1:1)', 'ok');
+    if (maxX <= minX || maxY <= minY) return;
+    const bw = maxX - minX + 1;
+    const bh = maxY - minY + 1;
+    const pad = type === 'portrait' ? 6 : 12;
+    const side = Math.max(bw, bh) + pad;
+
+    const tmp = document.createElement('canvas');
+    tmp.width = side;
+    tmp.height = side;
+    const dx = Math.round((side - bw) / 2);
+    const dy = type === 'portrait' ? side - bh : Math.round((side - bh) / 2);
+    tmp.getContext('2d').drawImage(c, minX, minY, bw, bh, dx, dy, bw, bh);
+
+    c.width = side;
+    c.height = side;
+    syncOverlaySize();
+    c.getContext('2d').drawImage(tmp, 0, 0);
+    pushSnapshot();
+    requestAnimationFrame(fitCanvas);
+    notify(t.toastTrimmed, 'ok');
   };
 
-  const handleAutoRemoveBg = () => {
+  const handleAutoBgRemove = () => {
     const c = canvasRef.current;
-    if (!c) return;
     floodFillRemoveBgCanvas(c, {
       tolerance: wandTol,
       smooth: wandSmooth,
       targetHex: bgColor,
     });
-    pushHistory();
-    notify('Фон з країв видалено', 'ok');
+    pushSnapshot();
+    notify(t.toastEdgeBgRemoved, 'ok');
   };
 
-  const initCrop = (aspect) => {
+  const handleResetAll = () => {
+    const img = origImgRef.current;
     const c = canvasRef.current;
-    if (!c) return;
-    setActiveTool('crop');
-    setCropAspect(aspect);
-
-    const base = cropRect || { x: 0, y: 0, w: c.width, h: c.height };
-    const cx = base.x + base.w / 2;
-    const cy = base.y + base.h / 2;
-
-    if (!aspect) {
-      setCropRect({
-        x: Math.round(base.x),
-        y: Math.round(base.y),
-        w: Math.round(base.w),
-        h: Math.round(base.h),
-      });
-      return;
-    }
-
-    let cw = base.w;
-    let ch = base.h;
-    if (cw / ch > aspect) {
-      cw = ch * aspect;
-    } else {
-      ch = cw / aspect;
-    }
-    cw = Math.round(cw);
-    ch = Math.round(ch);
-
-    setCropRect({
-      x: Math.round(cx - cw / 2),
-      y: Math.round(cy - ch / 2),
-      w: cw,
-      h: ch,
-    });
-  };
-
-  const startCropDrag = (e, handle) => {
-    e.stopPropagation();
-    e.preventDefault();
-    cropDragRef.current = {
-      handle,
-      startX: e.clientX,
-      startY: e.clientY,
-      orig: { ...cropRect },
-    };
-  };
-
-  const handleCropDragMove = (e) => {
-    const drag = cropDragRef.current;
-    if (!drag) return;
-    const dx = (e.clientX - drag.startX) / scale;
-    const dy = (e.clientY - drag.startY) / scale;
-    const orig = drag.orig;
-    const H = drag.handle;
-
-    if (H === 'move') {
-      setCropRect({
-        x: Math.round(orig.x + dx),
-        y: Math.round(orig.y + dy),
-        w: orig.w,
-        h: orig.h,
-      });
-      return;
-    }
-
-    const isAlt = e.altKey || altPressed;
-    const effAspect = cropAspect || (e.shiftKey ? 1 : null);
-    const cx = orig.x + orig.w / 2;
-    const cy = orig.y + orig.h / 2;
-
-    const hasR = H.includes('r');
-    const hasL = H.includes('l');
-    const hasB = H.includes('b');
-    const hasT = H.includes('t');
-
-    let x = orig.x;
-    let y = orig.y;
-    let w = orig.w;
-    let h = orig.h;
-
-    if (isAlt) {
-      if (hasR) w = Math.max(24, orig.w + dx * 2);
-      if (hasL) w = Math.max(24, orig.w - dx * 2);
-      if (hasB) h = Math.max(24, orig.h + dy * 2);
-      if (hasT) h = Math.max(24, orig.h - dy * 2);
-
-      if (effAspect) {
-        if ((hasL || hasR) && !(hasT || hasB)) {
-          h = w / effAspect;
-        } else if ((hasT || hasB) && !(hasL || hasR)) {
-          w = h * effAspect;
-        } else {
-          if (Math.abs(dx) >= Math.abs(dy)) h = w / effAspect;
-          else w = h * effAspect;
-        }
-      }
-      x = cx - w / 2;
-      y = cy - h / 2;
-    } else {
-      if (hasR) w = Math.max(24, orig.w + dx);
-      if (hasL) {
-        w = Math.max(24, orig.w - dx);
-        x = orig.x + orig.w - w;
-      }
-      if (hasB) h = Math.max(24, orig.h + dy);
-      if (hasT) {
-        h = Math.max(24, orig.h - dy);
-        y = orig.y + orig.h - h;
-      }
-
-      if (effAspect) {
-        if ((hasL || hasR) && !(hasT || hasB)) {
-          h = w / effAspect;
-          y = cy - h / 2;
-          if (hasL) x = orig.x + orig.w - w;
-        } else if ((hasT || hasB) && !(hasL || hasR)) {
-          w = h * effAspect;
-          x = cx - w / 2;
-          if (hasT) y = orig.y + orig.h - h;
-        } else {
-          h = w / effAspect;
-          if (hasT) y = orig.y + orig.h - h;
-          if (hasL) x = orig.x + orig.w - w;
-        }
-      }
-    }
-
-    setCropRect({
-      x: Math.round(x),
-      y: Math.round(y),
-      w: Math.max(24, Math.round(w)),
-      h: Math.max(24, Math.round(h)),
-    });
+    if (!img || !c) return;
+    c.width = img.naturalWidth || img.width;
+    c.height = img.naturalHeight || img.height;
+    syncOverlaySize();
+    clearOverlay();
+    c.getContext('2d').drawImage(img, 0, 0);
+    setCropRect(null);
+    setTool(null);
+    pushSnapshot();
+    requestAnimationFrame(fitCanvas);
+    notify(t.toastResetOrig);
   };
 
   const handleSave = () => {
-    if (cropRect) {
-      notify('Спочатку застосуйте (Enter) або скасуйте активний кроп', 'err');
+    if (tool === 'crop' && cropRect) {
+      notify(t.toastFinishCropFirst, 'err');
       return;
     }
-    const c = canvasRef.current;
-    if (!c) return;
-    const finalName = (fileName.trim() || 'image') + ext;
-    onSave(c.toDataURL('image/png'), finalName);
+    const cleanBase =
+      editBaseName.trim() || item.name.replace(/\.[^.]+$/, '') || 'image';
+    const finalName = `${cleanBase}${extMatch}`;
+    onSave(canvasRef.current.toDataURL('image/png'), finalName);
   };
 
-  const surfaceBgClass =
-    bgView === 'white'
+  const canvasBgClass =
+    bgStyle === 'checker'
+      ? 'editor-checker-bg'
+      : bgStyle === 'white'
       ? 'bg-white'
-      : bgView === 'black'
-      ? 'bg-[#171a1f]'
-      : 'editor-checker-bg';
+      : 'bg-[#09090b]';
 
-  const isBrushTool = activeTool === 'eraser' || activeTool === 'smart_eraser';
-  const showAltPipette = altPressed && isBrushTool;
-
-  const workspaceCursor = isPanningRef.current
-    ? 'grabbing'
-    : spacePressed || (!activeTool && !eyedropperTarget)
-    ? 'grab'
-    : eyedropperTarget || activeTool === 'wand' || showAltPipette
-    ? 'crosshair'
-    : isBrushTool
-    ? 'none'
-    : 'default';
-
-  const bgLeft = cropRect ? Math.min(0, cropRect.x) : 0;
-  const bgTop = cropRect ? Math.min(0, cropRect.y) : 0;
-  const bgRight = cropRect ? Math.max(canvasSize.w, cropRect.x + cropRect.w) : canvasSize.w;
-  const bgBottom = cropRect ? Math.max(canvasSize.h, cropRect.y + cropRect.h) : canvasSize.h;
-
-  const cropModeLabel =
-    cropAspect === 1
-      ? '1 : 1'
-      : cropAspect === 4 / 5
-      ? '4 : 5'
-      : cropAspect === 2
-      ? '2 : 1'
-      : 'Вільне';
+  const showAltPipette = altHeld && (tool === 'eraser' || tool === 'smart');
+  const showBrushCircle = (tool === 'eraser' || tool === 'smart') && cursorPos && !pickingFor && !showAltPipette;
 
   return (
     <div
-      className="fixed inset-0 z-50 bg-black/85 flex items-center justify-center p-2 sm:p-4 font-sans"
-      onMouseUp={onWrapMouseUp}
+      role="dialog"
+      aria-modal="true"
+      aria-label={t.editorTitle}
+      className="fixed inset-0 z-50 bg-black/90 backdrop-blur-sm flex items-center justify-center p-4"
     >
-      <div className="w-full max-w-[1280px] h-[93vh] bg-surface border border-border rounded-xl flex flex-col overflow-hidden shadow-2xl">
+      <div className="bg-surface border border-border-hi rounded-card w-full max-w-[1460px] h-[92vh] flex flex-col overflow-hidden animate-panel-in">
         {/* TOP HEADER */}
-        <div className="h-12 px-4 border-b border-border flex items-center gap-2.5 shrink-0 bg-surface">
-          <span className="font-display font-bold text-sm text-txt">Редактор</span>
-          <InfoTooltip text="Колесо миші — зум · Пробіл + миша — панорама · Ctrl+Z / Ctrl+Y — скасувати / повторити · [ / ] — розмір пензля · Alt + клік у гумці — взяти колір · Alt у кропі — симетрично від центру · Enter — застосувати кроп." />
+        <div className="px-5 py-3 border-b border-border flex items-center gap-3 shrink-0">
+          <div className="flex items-center gap-2 shrink-0">
+            <h2 className="text-[14px] font-semibold text-txt-strong">{t.editorTitle}</h2>
+            <InfoTooltip text={t.editorShortcutsTooltip} />
+          </div>
 
-          <input
-            type="text"
-            value={fileName}
-            onChange={(e) => setFileName(e.target.value)}
-            className="ml-1 px-2.5 py-1 w-44 sm:w-52 bg-surface-2 border border-border rounded text-xs font-sans font-medium text-txt focus:outline-none focus:border-accent"
-            placeholder="Назва файлу"
-          />
+          {/* Editable File Name */}
+          <div className="flex items-center max-w-[300px] w-full bg-surface-2 border border-border focus-within:border-accent rounded-control px-3 h-9 transition-ui">
+            <input
+              type="text"
+              value={editBaseName}
+              onChange={(e) => setEditBaseName(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') e.currentTarget.blur();
+              }}
+              aria-label={t.fileNamePlaceholder}
+              placeholder={t.fileNamePlaceholder}
+              className="w-full bg-transparent text-[13px] font-medium text-txt-strong focus:outline-none truncate"
+            />
+            <span className="text-[12px] text-txt-faint select-none ml-1">{extMatch}</span>
+          </div>
 
-          <span className="hidden md:inline font-sans tabular-nums text-[11px] text-txt-faint px-2 py-0.5 rounded bg-surface-2 border border-border">
-            {canvasSize.w} × {canvasSize.h}px
+          {canvasDims.w > 0 && (
+            <span className="px-2.5 py-1 rounded-pill bg-surface-2 border border-border text-[11px] font-medium tabular-nums text-txt-dim">
+              {canvasDims.w} × {canvasDims.h} px
+            </span>
+          )}
+
+          <span className="text-[12px] text-txt-dim ml-auto tabular-nums">
+            {t.historyStep(Math.max(1, histIdx + 1), Math.max(1, history.length))}
           </span>
 
-          <div className="flex-1" />
-
-          <span className="text-[11px] font-sans tabular-nums text-txt-faint hidden sm:inline">
-            Крок {Math.max(0, histIndex)} / {Math.max(0, historyRef.current.length - 1)}
-          </span>
-
-          <button
-            onClick={handleUndo}
-            disabled={histIndex <= 0}
-            className="h-8 px-2.5 rounded bg-surface-2 border border-border text-xs text-txt-dim flex items-center gap-1.5 hover:border-accent hover:text-accent disabled:opacity-35 transition"
-          >
-            <Undo2 size={14} /> <span className="hidden md:inline">Скасувати</span>
-          </button>
-
-          <button
-            onClick={handleRedo}
-            disabled={histIndex >= historyRef.current.length - 1}
-            className="h-8 px-2.5 rounded bg-surface-2 border border-border text-xs text-txt-dim flex items-center gap-1.5 hover:border-accent hover:text-accent disabled:opacity-35 transition"
-          >
-            <Redo2 size={14} />
-          </button>
-
-          <button
-            onClick={onClose}
-            className="h-8 w-8 rounded bg-surface-2 border border-border text-txt-dim flex items-center justify-center hover:border-error hover:text-error transition"
-          >
-            <X size={16} />
-          </button>
+          <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              onClick={undo}
+              disabled={histIdx <= 0}
+              className="h-9 px-3 rounded-control bg-surface-2 border border-border-hi text-[12px] font-medium text-txt hover:text-txt-strong disabled:opacity-35 flex items-center gap-1.5 transition-ui"
+            >
+              <Undo2 size={14} /> {t.undoBtn}
+            </button>
+            <button
+              type="button"
+              onClick={redo}
+              disabled={histIdx >= history.length - 1}
+              className="h-9 px-3 rounded-control bg-surface-2 border border-border-hi text-[12px] font-medium text-txt hover:text-txt-strong disabled:opacity-35 flex items-center gap-1.5 transition-ui"
+            >
+              <Redo2 size={14} /> {t.redoBtn}
+            </button>
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label={t.closeBtn}
+              className="h-9 w-9 rounded-control bg-surface-2 border border-border-hi text-txt-dim hover:text-txt-strong flex items-center justify-center transition-ui"
+            >
+              <X size={16} />
+            </button>
+          </div>
         </div>
 
-        {/* BODY */}
+        {/* WORKSPACE */}
         <div className="flex-1 flex min-h-0 overflow-hidden">
-          {/* CANVAS STAGE (DARK SUBTLE GRID) */}
+          {/* STAGE */}
           <div
-            ref={wrapRef}
-            onMouseDown={onWrapMouseDown}
-            onMouseMove={onWrapMouseMove}
+            ref={stageRef}
+            onMouseDown={handleStageMouseDown}
+            onMouseMove={handleStageMouseMove}
+            onMouseUp={handleStageMouseUp}
             onMouseLeave={() => {
               setCursorPos(null);
-              const oc = overlayCanvasRef.current;
-              if (oc) oc.getContext('2d').clearRect(0, 0, oc.width, oc.height);
+              clearOverlay();
+              handleStageMouseUp();
             }}
-            style={{ cursor: workspaceCursor }}
-            className="flex-1 relative overflow-hidden select-none editor-stage-bg"
+            className={`relative flex-1 overflow-hidden editor-stage-bg select-none ${
+              pickingFor || tool === 'wand' || showAltPipette
+                ? 'cursor-crosshair'
+                : showBrushCircle
+                ? 'cursor-none'
+                : 'cursor-grab active:cursor-grabbing'
+            }`}
           >
-            {/* Illuminated Active Surface strictly inside Canvas / Crop bounds */}
+            {/* TRANSFORMED CANVAS LAYER */}
             <div
               style={{
-                position: 'absolute',
-                left: offset.x + bgLeft * scale,
-                top: offset.y + bgTop * scale,
-                width: Math.max(1, (bgRight - bgLeft) * scale),
-                height: Math.max(1, (bgBottom - bgTop) * scale),
-              }}
-              className={`pointer-events-none ${surfaceBgClass} ${
-                !cropRect
-                  ? 'ring-1 ring-white/25 shadow-[0_14px_48px_rgba(0,0,0,0.78)]'
-                  : ''
-              }`}
-            />
-
-            {/* Transformed Image Canvas */}
-            <div
-              style={{
-                position: 'absolute',
-                left: 0,
-                top: 0,
+                transform: `translate(${pan.x}px, ${pan.y}px) scale(${zoom})`,
                 transformOrigin: '0 0',
-                transform: `translate(${offset.x}px, ${offset.y}px) scale(${scale})`,
               }}
+              className={`absolute top-0 left-0 shadow-[0_12px_40px_rgba(0,0,0,0.65)] ring-1 ring-white/15 ${canvasBgClass}`}
             >
-              <canvas ref={canvasRef} className="block" />
               <canvas
-                ref={overlayCanvasRef}
-                className="block absolute inset-0 pointer-events-none"
+                ref={canvasRef}
+                className={`block transition-all ${
+                  tool === 'crop' && cropRect ? 'brightness-[0.42]' : ''
+                }`}
+                style={{ imageRendering: zoom > 2.5 ? 'pixelated' : 'auto' }}
               />
+              <canvas
+                ref={overlayRef}
+                className="pointer-events-none absolute inset-0 block"
+                style={{ imageRendering: zoom > 2.5 ? 'pixelated' : 'auto' }}
+              />
+
+              {/* CROP OVERLAY */}
+              {tool === 'crop' && cropRect && (
+                <div
+                  style={{
+                    left: cropRect.x,
+                    top: cropRect.y,
+                    width: cropRect.w,
+                    height: cropRect.h,
+                    backdropFilter: 'brightness(2.38)',
+                  }}
+                  onMouseDown={(e) => {
+                    e.stopPropagation();
+                    cropAction.current = {
+                      type: 'move',
+                      startMx: e.clientX,
+                      startMy: e.clientY,
+                      startRect: { ...cropRect },
+                    };
+                  }}
+                  className="absolute border-2 border-accent cursor-move"
+                >
+                  <div className="pointer-events-none absolute -top-7 left-0 px-2 py-0.5 rounded bg-black/85 border border-accent/60 text-[11px] font-semibold tabular-nums text-white whitespace-nowrap">
+                    {cropAspect === "free" ? t.cropFree : cropAspect} · {Math.round(cropRect.w)} × {Math.round(cropRect.h)} px
+                  </div>
+                  <div className="pointer-events-none absolute inset-0 grid grid-cols-3 grid-rows-3">
+                    {[...Array(9)].map((_, idx) => (
+                      <div key={idx} className="border border-white/25" />
+                    ))}
+                  </div>
+
+                  {['nw', 'n', 'ne', 'e', 'se', 's', 'sw', 'w'].map((dir) => {
+                    const posMap = {
+                      nw: '-top-1.5 -left-1.5 cursor-nwse-resize',
+                      n: '-top-1.5 left-1/2 -translate-x-1/2 cursor-ns-resize',
+                      ne: '-top-1.5 -right-1.5 cursor-nesw-resize',
+                      e: 'top-1/2 -right-1.5 -translate-y-1/2 cursor-ew-resize',
+                      se: '-bottom-1.5 -right-1.5 cursor-nwse-resize',
+                      s: '-bottom-1.5 left-1/2 -translate-x-1/2 cursor-ns-resize',
+                      sw: '-bottom-1.5 -left-1.5 cursor-nesw-resize',
+                      w: 'top-1/2 -left-1.5 -translate-y-1/2 cursor-ew-resize',
+                    };
+                    return (
+                      <div
+                        key={dir}
+                        onMouseDown={(e) => {
+                          e.stopPropagation();
+                          cropAction.current = {
+                            type: dir,
+                            startMx: e.clientX,
+                            startMy: e.clientY,
+                            startRect: { ...cropRect },
+                          };
+                        }}
+                        style={{
+                          transform: `scale(${1 / zoom})`,
+                          transformOrigin: 'center',
+                        }}
+                        className={`absolute w-3.5 h-3.5 bg-accent border border-white rounded-sm ${posMap[dir]}`}
+                      />
+                    );
+                  })}
+                </div>
+              )}
             </div>
 
-            {cropRect && (
-              <div
-                style={{
-                  position: 'absolute',
-                  left: offset.x,
-                  top: offset.y,
-                  width: canvasSize.w * scale,
-                  height: canvasSize.h * scale,
-                }}
-                className="pointer-events-none border border-dashed border-white/20 z-10"
-              />
-            )}
-
-            {/* PHOTOSHOP CROP OVERLAY (BRIGHTNESS HIGHLIGHT) */}
-            {cropRect && (
-              <div
-                onMouseDown={(e) => startCropDrag(e, 'move')}
-                style={{
-                  position: 'absolute',
-                  left: offset.x + cropRect.x * scale,
-                  top: offset.y + cropRect.y * scale,
-                  width: cropRect.w * scale,
-                  height: cropRect.h * scale,
-                }}
-                className="border-2 border-accent ring-1 ring-white/35 shadow-[0_0_0_9999px_rgba(3,4,6,0.75)] cursor-move z-20"
-              >
-                <div className="pointer-events-none absolute -top-7 left-0 px-2 py-0.5 rounded bg-black/80 border border-accent/40 text-[10px] font-sans font-semibold tabular-nums text-accent whitespace-nowrap">
-                  {cropModeLabel} · {cropRect.w} × {cropRect.h}px
-                </div>
-
-                <div className="absolute inset-0 pointer-events-none grid grid-cols-3 grid-rows-3">
-                  {[...Array(9)].map((_, idx) => (
-                    <div key={idx} className="border border-white/20" />
-                  ))}
-                </div>
-                <div className="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 w-3 h-3 pointer-events-none">
-                  <div className="absolute inset-x-0 top-1/2 h-px bg-accent/80" />
-                  <div className="absolute inset-y-0 left-1/2 w-px bg-accent/80" />
-                </div>
-
-                {[
-                  ['tl', '-top-1.5 -left-1.5 w-3.5 h-3.5 cursor-nwse-resize'],
-                  ['tr', '-top-1.5 -right-1.5 w-3.5 h-3.5 cursor-nesw-resize'],
-                  ['bl', '-bottom-1.5 -left-1.5 w-3.5 h-3.5 cursor-nesw-resize'],
-                  ['br', '-bottom-1.5 -right-1.5 w-3.5 h-3.5 cursor-nwse-resize'],
-                  ['t', '-top-1.5 left-1/2 -translate-x-1/2 w-6 h-2.5 cursor-ns-resize'],
-                  ['b', '-bottom-1.5 left-1/2 -translate-x-1/2 w-6 h-2.5 cursor-ns-resize'],
-                  ['l', 'top-1/2 -left-1.5 -translate-y-1/2 w-2.5 h-6 cursor-ew-resize'],
-                  ['r', 'top-1/2 -right-1.5 -translate-y-1/2 w-2.5 h-6 cursor-ew-resize'],
-                ].map(([h, cls]) => (
-                  <div
-                    key={h}
-                    onMouseDown={(e) => startCropDrag(e, h)}
-                    className={`absolute bg-accent border-2 border-white rounded-sm shadow ${cls}`}
-                  />
-                ))}
-              </div>
-            )}
-
-            {/* Brush Cursor */}
-            {isBrushTool && cursorPos && !spacePressed && !showAltPipette && (
+            {/* BRUSH CURSOR RING */}
+            {showBrushCircle && (
               <div
                 style={{
                   left: cursorPos.x,
                   top: cursorPos.y,
-                  width: brushSize * scale,
-                  height: brushSize * scale,
-                  borderColor: activeTool === 'smart_eraser' ? '#00e78a' : '#ffffff',
+                  width: Math.max(6, brushSize * zoom),
+                  height: Math.max(6, brushSize * zoom),
+                  transform: 'translate(-50%, -50%)',
                 }}
-                className="pointer-events-none absolute -translate-x-1/2 -translate-y-1/2 rounded-full border-2 shadow-[0_0_0_1px_rgba(0,0,0,0.85)] z-30 flex items-center justify-center"
+                className={`pointer-events-none absolute rounded-pill border-2 flex items-center justify-center ${
+                  tool === 'smart'
+                    ? 'border-accent shadow-[0_0_0_1px_rgba(255,255,255,0.75)]'
+                    : 'border-white shadow-[0_0_0_1px_rgba(0,0,0,0.85)]'
+                }`}
               >
-                {activeTool === 'smart_eraser' && (
+                {tool === 'smart' && (
                   <span
                     style={{ backgroundColor: smartColor }}
-                    className="w-2 h-2 rounded-full border border-black/70"
+                    className="w-2 h-2 rounded-pill border border-black/75"
                   />
                 )}
               </div>
             )}
 
-            {/* Floating Zoom & Background Bar */}
+            {/* BOTTOM FLOATING ZOOM & BACKDROP BAR */}
             <div
               onMouseDown={(e) => e.stopPropagation()}
-              className="absolute bottom-3 left-3 z-30 flex items-center gap-1.5 px-2.5 py-1.5 rounded-full bg-black/75 backdrop-blur-md border border-white/15 text-white"
+              className="absolute bottom-4 left-1/2 -translate-x-1/2 bg-surface/95 backdrop-blur-md border border-border-hi rounded-pill px-3.5 py-1.5 flex items-center gap-2 shadow-2xl"
             >
               <button
+                type="button"
                 onClick={() => stepZoom(-1)}
-                className="w-6 h-6 rounded-full hover:bg-white/15 flex items-center justify-center"
+                aria-label="Zoom out"
+                className="w-7 h-7 flex items-center justify-center rounded-pill hover:bg-surface-2 text-txt-dim hover:text-txt-strong"
               >
                 <ZoomOut size={14} />
               </button>
-              <span className="font-sans font-semibold tabular-nums text-xs min-w-[44px] text-center">
-                {Math.round(scale * 100)}%
+              <span className="text-[12px] font-semibold tabular-nums w-12 text-center text-txt-strong">
+                {Math.round(zoom * 100)}%
               </span>
               <button
+                type="button"
                 onClick={() => stepZoom(1)}
-                className="w-6 h-6 rounded-full hover:bg-white/15 flex items-center justify-center"
+                aria-label="Zoom in"
+                className="w-7 h-7 flex items-center justify-center rounded-pill hover:bg-surface-2 text-txt-dim hover:text-txt-strong"
               >
                 <ZoomIn size={14} />
               </button>
               <button
-                onClick={() => fitToScreen()}
-                className="w-6 h-6 rounded-full hover:bg-white/15 flex items-center justify-center ml-0.5"
+                type="button"
+                onClick={fitCanvas}
+                aria-label="Fit canvas to view"
+                className="w-7 h-7 flex items-center justify-center rounded-pill hover:bg-surface-2 text-txt-dim hover:text-txt-strong"
               >
                 <Maximize2 size={13} />
               </button>
 
-              <div className="w-px h-3.5 bg-white/20 mx-1" />
+              <div className="h-4 w-px bg-border-hi mx-1" aria-hidden="true" />
 
               {[
-                ['checker', 'bg-zinc-500'],
-                ['white', 'bg-white'],
-                ['black', 'bg-black'],
-              ].map(([id, dotCls]) => (
+                ['checker', 'Checker'],
+                ['white', 'White'],
+                ['dark', 'Dark'],
+              ].map(([k, label]) => (
                 <button
-                  key={id}
-                  onClick={() => setBgView(id)}
-                  className={`w-5 h-5 rounded flex items-center justify-center border ${
-                    bgView === id ? 'border-accent scale-110' : 'border-white/25 opacity-70'
+                  key={k}
+                  type="button"
+                  aria-label={`${t.bgPreviewLabel}: ${label}`}
+                  onClick={() => setBgStyle(k)}
+                  className={`w-5 h-5 rounded-pill border ${
+                    bgStyle === k ? 'border-accent ring-2 ring-accent/40' : 'border-border-hi'
+                  } ${
+                    k === 'checker'
+                      ? 'editor-checker-bg'
+                      : k === 'white'
+                      ? 'bg-white'
+                      : 'bg-[#09090b]'
                   }`}
-                >
-                  <span className={`w-3 h-3 rounded-sm ${dotCls}`} />
-                </button>
+                />
               ))}
             </div>
           </div>
 
           {/* RIGHT SIDEBAR */}
-          <div className="w-76 min-w-[296px] max-w-[296px] shrink-0 border-l border-border bg-surface flex flex-col overflow-y-auto">
-            {/* 1. AUTO-ALIGNMENT AT THE VERY TOP */}
-            <div className="p-3.5 border-b border-border space-y-2 bg-surface-2/40">
+          <aside className="w-[330px] shrink-0 bg-surface border-l border-border p-4 overflow-y-auto flex flex-col gap-4">
+            {/* Quick Standardization */}
+            <div className="space-y-2 pb-3.5 border-b border-border">
               <div className="flex items-center justify-between">
-                <span className="font-display text-[10px] font-bold tracking-wider uppercase text-accent">
-                  Авто-вирівнювання
+                <span className="text-[13px] font-semibold text-txt-strong">
+                  {t.autoAlignSection}
                 </span>
-                <InfoTooltip text="Швидке центрування портрета по груди (1024×1024), щільна підрізка пустих прозорих країв (1:1) або заливка видалення фону від країв полотна." />
+                <InfoTooltip text={t.autoAlignTooltip} />
               </div>
-
-              {type === 'player' && (
+              <button
+                type="button"
+                onClick={handleAutoBustAlign}
+                className="w-full h-9 px-3 rounded-control bg-accent-soft border border-accent/40 text-txt-strong text-[12px] font-semibold flex items-center justify-center gap-1.5 hover:border-accent transition-ui"
+              >
+                <UserCheck size={14} className="text-accent-txt" />
+                <span>{t.alignChestBtn}</span>
+              </button>
+              <div className="grid grid-cols-2 gap-2">
                 <button
-                  onClick={handleStandardizeBust}
-                  className="w-full h-9 px-3 rounded-lg bg-accent text-[#08090a] font-display font-bold text-xs flex items-center justify-center gap-1.5 hover:brightness-110 transition shadow-sm"
+                  type="button"
+                  onClick={handleTightSquareTrim}
+                  className="h-9 px-2.5 rounded-control bg-surface-2 border border-border-hi text-[12px] font-medium text-txt hover:text-txt-strong hover:border-accent flex items-center justify-center gap-1.5 transition-ui"
                 >
-                  <Sparkles size={14} /> Вирівняти по груди (1:1)
+                  <Minimize2 size={13} />
+                  <span className="truncate">{t.trimEdgesBtn}</span>
                 </button>
-              )}
-
-              <div className="grid grid-cols-2 gap-1.5">
                 <button
-                  onClick={handleAutoTrim}
-                  className="h-8 px-2 rounded-lg bg-surface-2 border border-border text-txt-dim text-[11px] font-semibold flex items-center justify-center gap-1 hover:border-accent hover:text-accent transition"
+                  type="button"
+                  onClick={handleAutoBgRemove}
+                  className="h-9 px-2.5 rounded-control bg-surface-2 border border-border-hi text-[12px] font-medium text-txt hover:text-txt-strong hover:border-accent flex items-center justify-center gap-1.5 transition-ui"
                 >
-                  <Crop size={12} /> Підрізати краї
-                </button>
-
-                <button
-                  onClick={handleAutoRemoveBg}
-                  className="h-8 px-2 rounded-lg bg-surface-2 border border-border text-txt-dim text-[11px] font-semibold flex items-center justify-center gap-1 hover:border-accent hover:text-accent transition"
-                >
-                  <Scissors size={12} /> Видалити фон
+                  <Sparkles size={13} />
+                  <span className="truncate">{t.removeEdgeBgBtn}</span>
                 </button>
               </div>
             </div>
 
-            {/* 2. TOOLS SELECTOR (ICON-ONLY UNIFORM BUTTONS) */}
-            <div className="p-3.5 border-b border-border">
-              <div className="flex items-center justify-between mb-2">
-                <span className="font-display text-[10px] font-bold tracking-wider uppercase text-txt-faint">
-                  Інструменти
+            {/* Manual Tools */}
+            <div className="space-y-2">
+              <div className="flex items-center justify-between">
+                <span className="text-[13px] font-semibold text-txt-strong">
+                  {t.toolsSection}
                 </span>
-                <InfoTooltip text="Чарівна паличка · Кадрування (Кроп) · Гумка · Розумна гумка (стирання за кольором). Повторний клік по активному інструменту вимикає його." />
+                <InfoTooltip text={t.toolsTooltip} />
               </div>
-
-              <div className="grid grid-cols-4 gap-1.5">
-                <button
-                  onClick={() => {
-                    setCropRect(null);
-                    setActiveTool(activeTool === 'wand' ? null : 'wand');
-                  }}
-                  title="Чарівна паличка"
-                  aria-label="Чарівна паличка"
-                  className={`h-10 rounded-lg border flex items-center justify-center transition ${
-                    activeTool === 'wand'
-                      ? 'border-accent bg-accent/15 text-accent'
-                      : 'border-border bg-surface-2 text-txt-dim hover:border-border-hi hover:text-txt'
-                  }`}
-                >
-                  <Wand2 size={17} />
-                </button>
-
-                <button
-                  onClick={() => {
-                    if (activeTool === 'crop') {
-                      setCropRect(null);
-                      setActiveTool(null);
-                    } else {
-                      initCrop(null);
-                    }
-                  }}
-                  title="Кадрування (Кроп)"
-                  aria-label="Кадрування"
-                  className={`h-10 rounded-lg border flex items-center justify-center transition ${
-                    activeTool === 'crop'
-                      ? 'border-accent bg-accent/15 text-accent'
-                      : 'border-border bg-surface-2 text-txt-dim hover:border-border-hi hover:text-txt'
-                  }`}
-                >
-                  <Crop size={17} />
-                </button>
-
-                <button
-                  onClick={() => {
-                    setCropRect(null);
-                    setActiveTool(activeTool === 'eraser' ? null : 'eraser');
-                  }}
-                  title="Гумка"
-                  aria-label="Гумка"
-                  className={`h-10 rounded-lg border flex items-center justify-center transition ${
-                    activeTool === 'eraser'
-                      ? 'border-accent bg-accent/15 text-accent'
-                      : 'border-border bg-surface-2 text-txt-dim hover:border-border-hi hover:text-txt'
-                  }`}
-                >
-                  <Eraser size={17} />
-                </button>
-
-                <button
-                  onClick={() => {
-                    setCropRect(null);
-                    setActiveTool(activeTool === 'smart_eraser' ? null : 'smart_eraser');
-                  }}
-                  title="Розумна гумка (стирання за кольором)"
-                  aria-label="Розумна гумка"
-                  className={`h-10 rounded-lg border relative flex items-center justify-center transition ${
-                    activeTool === 'smart_eraser'
-                      ? 'border-accent bg-accent/15 text-accent'
-                      : 'border-border bg-surface-2 text-txt-dim hover:border-border-hi hover:text-txt'
-                  }`}
-                >
-                  <Pipette size={17} />
-                  <span
-                    style={{ backgroundColor: smartColor }}
-                    className="w-2 h-2 rounded-full border border-black/60 absolute bottom-1.5 right-1.5"
-                  />
-                </button>
+              <div className="grid grid-cols-2 gap-2">
+                {[
+                  { id: 'wand', label: t.toolWand, Icon: Wand2 },
+                  { id: 'crop', label: t.toolCrop, Icon: Crop },
+                  { id: 'eraser', label: t.toolEraser, Icon: Eraser },
+                  { id: 'smart', label: t.toolSmartEraser, Icon: Sparkles },
+                ].map(({ id, label, Icon }) => {
+                  const active = tool === id;
+                  return (
+                    <button
+                      key={id}
+                      type="button"
+                      onClick={() => setTool((cur) => (cur === id ? null : id))}
+                      className={`h-10 px-2.5 rounded-control border text-[12px] font-medium flex items-center gap-2 transition-ui ${
+                        active
+                          ? 'border-accent bg-accent-soft text-txt-strong font-semibold'
+                          : 'border-border bg-surface-2 text-txt-dim hover:border-border-hi hover:text-txt-strong'
+                      }`}
+                    >
+                      <Icon size={14} className={active ? 'text-accent-txt' : ''} />
+                      <span className="truncate">{label}</span>
+                    </button>
+                  );
+                })}
               </div>
             </div>
 
-            {/* 3. ERASER & SMART RETOUCH SETTINGS — OPENS WHEN ERASER OR SMART ERASER IS SELECTED */}
-            {isBrushTool && (
-              <div className="p-3.5 border-b border-border space-y-2.5 bg-surface-2/30">
-                <div className="flex justify-between items-center gap-2">
-                  <div className="flex items-center gap-1.5">
-                    <span className="font-display text-[10px] font-bold tracking-wider uppercase text-accent">
-                      {activeTool === 'smart_eraser' ? 'Розумна гумка' : 'Гумка'}
-                    </span>
-                    <InfoTooltip text="Клавіші [ та ] змінюють розмір пензля. Затисніть Alt + клікніть по фону або ореолу біля волосся — розумна гумка стиратиме лише вибраний відтінок." />
+            {/* Brush & Smart Eraser Panel */}
+            {(tool === 'eraser' || tool === 'smart') && (
+              <div className="space-y-3 p-3.5 rounded-control bg-surface-2 border border-border">
+                <div className="flex items-center justify-between text-[12px]">
+                  <div className="flex items-center gap-1.5 text-txt-dim">
+                    <span>{t.brushSizeLabel}</span>
+                    <InfoTooltip text={t.brushTooltip} />
                   </div>
-                  <span className="font-sans font-semibold tabular-nums text-xs text-txt">
-                    {brushSize}px
+                  <span className="font-semibold tabular-nums text-txt-strong">
+                    {brushSize} px
                   </span>
                 </div>
-
                 <input
                   type="range"
                   min="2"
-                  max="180"
+                  max="160"
                   value={brushSize}
+                  aria-label={t.brushSizeLabel}
                   onChange={(e) => setBrushSize(Number(e.target.value))}
                   className="w-full"
                 />
 
-                {activeTool === 'smart_eraser' && (
-                  <div className="p-2.5 rounded-lg bg-surface-2 border border-accent/30 space-y-2">
-                    <div className="flex items-center gap-2">
-                      <span className="text-[11px] text-txt-dim">Колір:</span>
+                {tool === 'smart' && (
+                  <>
+                    <div className="flex items-center gap-2 pt-1">
+                      <span className="text-[12px] text-txt-dim">{t.targetColorLabel}:</span>
                       <input
                         type="color"
                         value={smartColor}
+                        aria-label={t.targetColorLabel}
                         onChange={(e) => setSmartColor(e.target.value)}
-                        className="w-6 h-6 rounded border border-border bg-transparent cursor-pointer"
+                        className="w-7 h-7 rounded border border-border-hi cursor-pointer bg-transparent"
                       />
-                      <span className="font-sans font-medium tabular-nums text-[11px] text-txt-dim">
-                        {smartColor}
-                      </span>
                       <button
+                        type="button"
                         onClick={() =>
-                          setEyedropperTarget(eyedropperTarget === 'smart' ? null : 'smart')
+                          setPickingFor((p) => (p === 'smart' ? null : 'smart'))
                         }
-                        className={`ml-auto px-2 py-1 rounded border text-[11px] flex items-center gap-1 transition ${
-                          eyedropperTarget === 'smart'
-                            ? 'border-accent text-accent bg-accent/10'
-                            : 'border-border bg-surface text-txt-dim hover:border-accent'
+                        className={`flex-1 h-8 px-2.5 rounded-control border text-[11px] font-medium flex items-center justify-center gap-1 transition-ui ${
+                          pickingFor === 'smart'
+                            ? 'border-accent bg-accent-soft text-txt-strong'
+                            : 'border-border-hi bg-surface text-txt-dim hover:text-txt-strong'
                         }`}
                       >
-                        <Pipette size={11} /> Alt+Клік
+                        <Pipette size={12} /> {t.sampleAltClick}
                       </button>
                     </div>
 
-                    <div className="space-y-1">
-                      <div className="flex justify-between text-[11px] text-txt-dim">
-                        <span>Допуск кольору</span>
-                        <span className="font-semibold tabular-nums text-txt">{smartTol}</span>
+                    <div>
+                      <div className="flex justify-between text-[12px] text-txt-dim mb-1">
+                        <span>{t.colorToleranceLabel}</span>
+                        <span className="font-semibold tabular-nums text-txt-strong">
+                          {smartTol}
+                        </span>
                       </div>
                       <input
                         type="range"
-                        min="3"
-                        max="120"
+                        min="5"
+                        max="110"
                         value={smartTol}
+                        aria-label={t.colorToleranceLabel}
                         onChange={(e) => setSmartTol(Number(e.target.value))}
                         className="w-full"
                       />
                     </div>
-                  </div>
+                  </>
                 )}
               </div>
             )}
 
-            {/* 4. MAGIC WAND SETTINGS — OPENS WHEN MAGIC WAND TOOL IS SELECTED */}
-            {activeTool === 'wand' && (
-              <div className="p-3.5 border-b border-border space-y-2.5 bg-surface-2/30">
-                <div className="flex items-center justify-between">
-                  <span className="font-display text-[10px] font-bold tracking-wider uppercase text-accent">
-                    Чарівна паличка та Фон
+            {/* Magic Wand & Edge BG Panel */}
+            <div className="space-y-3 p-3.5 rounded-control bg-surface-2 border border-border">
+              <div className="flex items-center justify-between">
+                <span className="text-[12px] font-semibold text-txt-strong">
+                  {t.wandSection}
+                </span>
+                <InfoTooltip text={t.wandTooltip} />
+              </div>
+
+              <div>
+                <div className="flex justify-between text-[12px] text-txt-dim mb-1">
+                  <span>{t.wandTolerance}</span>
+                  <span className="font-semibold tabular-nums text-txt-strong">{wandTol}</span>
+                </div>
+                <input
+                  type="range"
+                  min="2"
+                  max="110"
+                  value={wandTol}
+                  aria-label={t.wandTolerance}
+                  onChange={(e) => setWandTol(Number(e.target.value))}
+                  className="w-full"
+                />
+              </div>
+
+              <div>
+                <div className="flex justify-between text-[12px] text-txt-dim mb-1">
+                  <span>{t.edgeSmoothing}</span>
+                  <span className="font-semibold tabular-nums text-txt-strong">
+                    {wandSmooth} px
                   </span>
-                  <InfoTooltip text="Налаштування для Чарівної палички та кнопки «Видалити фон». Якщо вимкнути «Тільки суміжні пікселі», паличка видалить обраний колір по всьому зображенню." />
+                </div>
+                <input
+                  type="range"
+                  min="0"
+                  max="6"
+                  value={wandSmooth}
+                  aria-label={t.edgeSmoothing}
+                  onChange={(e) => setWandSmooth(Number(e.target.value))}
+                  className="w-full"
+                />
+              </div>
+
+              <label className="flex items-center gap-2 text-[12px] text-txt cursor-pointer select-none">
+                <input
+                  type="checkbox"
+                  checked={wandContig}
+                  onChange={(e) => setWandContig(e.target.checked)}
+                  className="accent-accent w-4 h-4 rounded"
+                />
+                <span>{t.contiguousOnly}</span>
+              </label>
+
+              <div className="flex items-center gap-2 pt-1 border-t border-border">
+                <span className="text-[12px] text-txt-dim">{t.edgeBgColor}:</span>
+                <input
+                  type="color"
+                  value={bgColor}
+                  aria-label={t.edgeBgColor}
+                  onChange={(e) => setBgColor(e.target.value)}
+                  className="w-7 h-7 rounded border border-border-hi cursor-pointer bg-transparent"
+                />
+                <button
+                  type="button"
+                  onClick={() => setPickingFor((p) => (p === 'bg' ? null : 'bg'))}
+                  className={`flex-1 h-8 px-2.5 rounded-control border text-[11px] font-medium flex items-center justify-center gap-1 transition-ui ${
+                    pickingFor === 'bg'
+                      ? 'border-accent bg-accent-soft text-txt-strong'
+                      : 'border-border-hi bg-surface text-txt-dim hover:text-txt-strong'
+                  }`}
+                >
+                  <Pipette size={12} /> {t.eyedropperBtn}
+                </button>
+              </div>
+            </div>
+
+            {/* Crop Aspect Panel */}
+            {tool === 'crop' && (
+              <div className="space-y-2.5 p-3.5 rounded-control bg-surface-2 border border-accent/50">
+                <div className="flex items-center justify-between">
+                  <span className="text-[12px] font-semibold text-txt-strong">
+                    {t.cropSection}
+                  </span>
+                  <InfoTooltip text={t.cropTooltip} />
                 </div>
 
-                <div className="space-y-1">
-                  <div className="flex justify-between text-xs text-txt-dim">
-                    <span>Допуск палички</span>
-                    <span className="font-semibold tabular-nums text-txt">{wandTol}</span>
-                  </div>
-                  <input
-                    type="range"
-                    min="1"
-                    max="120"
-                    value={wandTol}
-                    onChange={(e) => setWandTol(Number(e.target.value))}
-                    className="w-full"
-                  />
+                <div className="grid grid-cols-4 gap-1.5">
+                  {[
+                    ['1:1', '1:1'],
+                    ['4:5', '4:5'],
+                    ['2:1', '2:1'],
+                    ['free', t.cropFree],
+                  ].map(([val, lbl]) => (
+                    <button
+                      key={val}
+                      type="button"
+                      onClick={() => setCropAspect(val)}
+                      className={`h-8 rounded-pill border text-[11px] font-semibold transition-ui ${
+                        cropAspect === val
+                          ? 'bg-pill-bg text-pill-txt border-transparent'
+                          : 'border-border-hi bg-surface text-txt-dim hover:text-txt-strong'
+                      }`}
+                    >
+                      {lbl}
+                    </button>
+                  ))}
                 </div>
 
-                <div className="space-y-1">
-                  <div className="flex justify-between text-xs text-txt-dim">
-                    <span>Згладжування країв</span>
-                    <span className="font-semibold tabular-nums text-txt">{wandSmooth}px</span>
-                  </div>
-                  <input
-                    type="range"
-                    min="0"
-                    max="6"
-                    value={wandSmooth}
-                    onChange={(e) => setWandSmooth(Number(e.target.value))}
-                    className="w-full"
-                  />
-                </div>
+                <button
+                  type="button"
+                  onClick={applyCrop}
+                  className="w-full h-9 rounded-control bg-accent hover:bg-accent-hover text-white font-semibold text-[12px] flex items-center justify-center gap-1.5 transition-ui"
+                >
+                  <Check size={14} /> {t.applyCropBtn}
+                </button>
 
-                <label className="flex items-center gap-2 text-xs text-txt-dim cursor-pointer select-none">
-                  <input
-                    type="checkbox"
-                    checked={wandContiguous}
-                    onChange={(e) => setWandContiguous(e.target.checked)}
-                    className="accent-accent rounded"
-                  />
-                  <span>Тільки суміжні пікселі</span>
-                </label>
-
-                <div className="flex items-center gap-2 pt-0.5">
-                  <span className="text-xs text-txt-dim">Фон країв:</span>
-                  <input
-                    type="color"
-                    value={bgColor}
-                    onChange={(e) => setBgColor(e.target.value)}
-                    className="w-6 h-6 rounded border border-border bg-transparent cursor-pointer"
-                  />
-                  <button
-                    onClick={() => setEyedropperTarget(eyedropperTarget === 'bg' ? null : 'bg')}
-                    className={`px-2 py-1 rounded border text-xs flex items-center gap-1 transition ml-auto ${
-                      eyedropperTarget === 'bg'
-                        ? 'border-accent text-accent bg-accent/10'
-                        : 'border-border bg-surface-2 text-txt-dim hover:border-accent'
-                    }`}
-                  >
-                    <Pipette size={11} /> Піпетка
-                  </button>
-                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setCropRect(null);
+                    setTool(null);
+                  }}
+                  className="w-full h-8 rounded-control border border-border-hi text-[12px] text-txt-dim hover:text-txt-strong transition-ui"
+                >
+                  {t.cancelCropBtn}
+                </button>
               </div>
             )}
 
-            {/* 5. CROP PRESETS */}
-            <div className="p-3.5 space-y-2.5">
-              <div className="flex items-center justify-between">
-                <span className="font-display text-[10px] font-bold tracking-wider uppercase text-txt-faint">
-                  Кадрування
-                </span>
-                <InfoTooltip text="На сцені активна область кропу виділена повною яскравістю. Тягніть край із затиснутим Alt для симетричного стискання від центру. Shift фіксує 1:1. Enter — застосувати." />
-              </div>
-
-              <div className="grid grid-cols-2 gap-1.5">
-                {[
-                  ['Вільне (100%)', null],
-                  ['1 : 1', 1],
-                  ['4 : 5', 4 / 5],
-                  ['2 : 1', 2],
-                ].map(([lbl, asp]) => (
-                  <button
-                    key={lbl}
-                    onClick={() => initCrop(asp)}
-                    className={`h-8 rounded-lg border text-xs font-semibold transition ${
-                      activeTool === 'crop' && cropAspect === asp
-                        ? 'border-accent bg-accent/15 text-accent'
-                        : 'border-border bg-surface-2 text-txt-dim hover:border-accent hover:text-accent'
-                    }`}
-                  >
-                    {lbl}
-                  </button>
-                ))}
-              </div>
-
-              {cropRect && (
-                <div className="pt-1 flex flex-col gap-1.5">
-                  <div className="text-[11px] font-sans font-semibold tabular-nums text-accent flex justify-between">
-                    <span>{cropModeLabel}:</span>
-                    <span>
-                      {cropRect.w} × {cropRect.h}px
-                    </span>
-                  </div>
-                  <button
-                    onClick={applyCrop}
-                    className="w-full h-8 rounded-lg bg-accent text-[#08090a] font-display font-bold text-xs flex items-center justify-center gap-1 hover:brightness-110 transition"
-                  >
-                    <Check size={14} /> Застосувати кроп (Enter)
-                  </button>
-                  <button
-                    onClick={() => {
-                      setCropRect(null);
-                      setActiveTool(null);
-                    }}
-                    className="w-full h-7 rounded-lg bg-surface-3 border border-border text-txt-dim text-xs hover:text-txt transition"
-                  >
-                    Скасувати
-                  </button>
-                </div>
-              )}
+            {/* Bottom Actions */}
+            <div className="mt-auto pt-3 border-t border-border space-y-2">
+              <button
+                type="button"
+                onClick={handleResetAll}
+                className="w-full h-10 rounded-control border border-border-hi text-[12px] font-medium text-txt-dim hover:text-txt-strong flex items-center justify-center gap-1.5 transition-ui"
+              >
+                <RotateCcw size={13} /> {t.resetAllBtn}
+              </button>
+              <button
+                type="button"
+                onClick={handleSave}
+                className="w-full h-11 rounded-control bg-accent hover:bg-accent-hover text-white font-semibold text-[13px] flex items-center justify-center gap-2 transition-ui"
+              >
+                <Check size={16} /> {t.saveChangesBtn}
+              </button>
             </div>
-          </div>
-        </div>
-
-        {/* FOOTER */}
-        <div className="h-13 px-4 py-2.5 border-t border-border flex items-center gap-2.5 shrink-0 bg-surface">
-          <button
-            onClick={handleReset}
-            className="h-9 px-3.5 rounded-lg bg-surface-2 border border-border text-xs font-semibold text-txt-dim flex items-center gap-1.5 hover:border-border-hi hover:text-txt transition"
-          >
-            <RotateCcw size={14} /> Скинути все
-          </button>
-
-          <div className="flex-1" />
-
-          <button
-            onClick={onClose}
-            className="h-9 px-4 rounded-lg bg-surface-2 border border-border text-xs font-semibold text-txt-dim hover:text-txt transition"
-          >
-            Закрити
-          </button>
-          <button
-            onClick={handleSave}
-            disabled={!!cropRect}
-            className="h-9 px-5 rounded-lg bg-accent text-[#08090a] font-display text-xs font-bold flex items-center gap-1.5 hover:brightness-110 disabled:opacity-40 transition"
-          >
-            <Check size={15} /> Зберегти
-          </button>
+          </aside>
         </div>
       </div>
     </div>

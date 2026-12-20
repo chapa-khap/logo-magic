@@ -1,15 +1,51 @@
-<!DOCTYPE html>
-<html lang="uk" data-theme="dark">
-<head>
-  <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Betadmins Logo Enhancer</title>
-  <link rel="icon" type="image/png" href="/logo.png" />
-  <link rel="preload" href="/fonts/FixelText-Regular.woff2" as="font" type="font/woff2" crossorigin />
-  <link rel="preload" href="/fonts/FixelDisplay-Bold.woff2" as="font" type="font/woff2" crossorigin />
-</head>
-<body>
-  <div id="root"></div>
-  <script type="module" src="/src/main.jsx"></script>
-</body>
+<!doctype html>
+<html lang="en" data-theme="dark">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Cutout Studio — Logo Cleanup &amp; Portrait Headshots</title>
+    <meta
+      name="description"
+      content="Browser-based tool to clean up logos and portraits: background removal, auto-crop, optional Gemini AI reconstruction. Runs locally in the browser, your key stays on your device."
+    />
+    <meta name="theme-color" content="#000000" />
+    <link rel="canonical" href="https://cutout-studio.vercel.app/" />
+
+    <!-- Icons -->
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <link rel="alternate icon" href="/favicon.ico" />
+    <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />
+    <link rel="manifest" href="/manifest.webmanifest" />
+
+    <!-- Preload Variable Font -->
+    <link
+      rel="preload"
+      href="/fonts/FixelVariable.woff2"
+      as="font"
+      type="font/woff2"
+      crossorigin
+    />
+
+    <!-- Open Graph -->
+    <meta property="og:type" content="website" />
+    <meta property="og:title" content="Cutout Studio — Logo Cleanup &amp; Portrait Headshots" />
+    <meta
+      property="og:description"
+      content="Browser-based tool to clean up logos and portraits: background removal, auto-crop, optional Gemini AI reconstruction. Runs locally in the browser, your key stays on your device."
+    />
+    <meta property="og:image" content="/og-cover.png" />
+
+    <!-- Twitter -->
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:title" content="Cutout Studio — Logo Cleanup &amp; Portrait Headshots" />
+    <meta
+      name="twitter:description"
+      content="Browser-based tool to clean up logos and portraits: background removal, auto-crop, optional Gemini AI reconstruction."
+    />
+    <meta name="twitter:image" content="/og-cover.png" />
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="/src/main.jsx"></script>
+  </body>
 </html>

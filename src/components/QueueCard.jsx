@@ -1,7 +1,19 @@
 import React, { useEffect, useState } from 'react';
-import { Download, Edit3, Play, RotateCcw, Trash2, Pencil } from 'lucide-react';
+import {
+  Download,
+  Edit3,
+  Play,
+  RotateCcw,
+  Trash2,
+  Pencil,
+  CheckCircle2,
+  AlertCircle,
+  Loader2,
+  Clock,
+} from 'lucide-react';
 
 export default function QueueCard({
+  t,
   item,
   onProcess,
   onEdit,
@@ -22,13 +34,14 @@ export default function QueueCard({
   useEffect(() => {
     if (item.result) {
       setPreviewSrc(item.result);
-      return;
+      return undefined;
     }
     if (item.file) {
       const url = URL.createObjectURL(item.file);
       setPreviewSrc(url);
       return () => URL.revokeObjectURL(url);
     }
+    return undefined;
   }, [item.result, item.file]);
 
   const commitRename = () => {
@@ -43,25 +56,46 @@ export default function QueueCard({
     }
   };
 
-  const statusMap = {
-    pending: { label: 'Очікує', dot: 'bg-txt-faint' },
-    processing: { label: 'Обробка…', dot: 'bg-warning animate-pulse' },
-    done: { label: 'Готово', dot: 'bg-success' },
-    error: { label: 'Помилка', dot: 'bg-error' },
+  const statusConfig = {
+    pending: {
+      label: t.statusPending,
+      Icon: Clock,
+      cls: 'text-txt-dim bg-surface-2 border-border',
+      spin: false,
+    },
+    processing: {
+      label: t.statusProcessing,
+      Icon: Loader2,
+      cls: 'text-warning bg-warning/10 border-warning/30',
+      spin: true,
+    },
+    done: {
+      label: t.statusDone,
+      Icon: CheckCircle2,
+      cls: 'text-success bg-success/10 border-success/30',
+      spin: false,
+    },
+    error: {
+      label: t.statusError,
+      Icon: AlertCircle,
+      cls: 'text-error bg-error/10 border-error/35',
+      spin: false,
+    },
   };
-  const st = statusMap[item.status] || statusMap.pending;
+
+  const st = statusConfig[item.status] || statusConfig.pending;
+  const StatusIcon = st.Icon;
 
   return (
-    <div
-      className={`bg-surface border rounded-lg overflow-hidden flex flex-col transition ${
-        item.status === 'done'
-          ? 'border-accent/30'
-          : item.status === 'error'
-          ? 'border-error/40'
+    <article
+      className={`bg-surface-2 border rounded-card overflow-hidden flex flex-col animate-panel-in transition-ui ${
+        item.status === 'error'
+          ? 'border-error/50'
           : 'border-border hover:border-border-hi'
       }`}
     >
-      <div className="w-full aspect-square checker-bg flex items-center justify-center overflow-hidden p-1.5 relative">
+      {/* Checkerboard Preview */}
+      <div className="w-full aspect-square checker-bg flex items-center justify-center overflow-hidden p-3 relative border-b border-border">
         {previewSrc && (
           <img
             src={previewSrc}
@@ -69,10 +103,20 @@ export default function QueueCard({
             className="max-w-full max-h-full object-contain"
           />
         )}
+
+        {/* Top-left Status Pill (Icon + Text, never color alone) */}
+        <div
+          aria-live="polite"
+          className={`absolute top-2.5 left-2.5 px-2.5 py-0.5 rounded-pill border text-[11px] font-semibold inline-flex items-center gap-1.5 backdrop-blur-md ${st.cls}`}
+        >
+          <StatusIcon size={12} className={st.spin ? 'animate-spin' : ''} aria-hidden="true" />
+          <span>{st.label}</span>
+        </div>
       </div>
 
-      <div className="p-2 flex flex-col gap-1.5 flex-1">
-        {/* Editable file name */}
+      {/* Card Body */}
+      <div className="p-3 flex flex-col gap-2.5 flex-1">
+        {/* Editable File Name */}
         <div className="relative group/rename flex items-center">
           <input
             type="text"
@@ -80,74 +124,83 @@ export default function QueueCard({
             onChange={(e) => setDraftName(e.target.value)}
             onBlur={commitRename}
             onKeyDown={(e) => {
-              if (e.key === 'Enter') {
-                e.currentTarget.blur();
-              } else if (e.key === 'Escape') {
+              if (e.key === 'Enter') e.currentTarget.blur();
+              else if (e.key === 'Escape') {
                 setDraftName(baseFromProp);
                 e.currentTarget.blur();
               }
             }}
-            title="Клікніть, щоб змінити назву файлу"
-            aria-label="Назва файлу"
-            className="w-full h-6 pl-1.5 pr-5 rounded bg-transparent hover:bg-surface-2 focus:bg-surface-2 border border-transparent hover:border-border focus:border-accent text-[11px] font-medium text-txt truncate focus:outline-none transition"
+            title={t.renameTitle}
+            aria-label={t.renameAria}
+            className="w-full h-8 pl-2.5 pr-7 rounded-control bg-surface border border-border hover:border-border-hi focus:border-accent text-[12px] font-medium text-txt-strong truncate focus:outline-none transition-ui"
           />
           <Pencil
-            size={10}
-            className="pointer-events-none absolute right-1.5 text-txt-faint opacity-0 group-hover/rename:opacity-80 transition"
+            size={12}
+            aria-hidden="true"
+            className="pointer-events-none absolute right-2.5 text-txt-faint group-hover/rename:text-txt-dim transition-ui"
           />
         </div>
 
-        {/* Status */}
-        <div className="flex items-center gap-1.5 px-1 text-[10px] text-txt-faint">
-          <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${st.dot}`} />
-          <span className="truncate" title={item.errorMsg || st.label}>
-            {item.errorMsg || st.label}
-          </span>
-        </div>
+        {/* Actionable Error Message if failed */}
+        {item.status === 'error' && item.errorMsg && (
+          <p
+            role="alert"
+            title={item.errorMsg}
+            className="text-[11px] leading-snug text-error line-clamp-3 px-0.5"
+          >
+            {item.errorMsg}
+          </p>
+        )}
 
-        {/* Compact Actions */}
-        <div className="mt-auto pt-0.5 flex flex-col gap-1">
+        {/* Actions */}
+        <div className="mt-auto flex flex-col gap-1.5">
           {item.status === 'done' && (
             <button
+              type="button"
               onClick={() => onDownload(item)}
-              className="w-full h-6 px-2 rounded bg-accent text-[#08090a] font-display font-bold text-[11px] flex items-center justify-center gap-1 hover:brightness-110 transition"
-              title="Завантажити PNG"
+              className="w-full h-9 px-3 rounded-control bg-accent hover:bg-accent-hover text-white font-semibold text-[12px] flex items-center justify-center gap-1.5 transition-ui"
             >
-              <Download size={11} />
-              <span>PNG</span>
+              <Download size={13} />
+              <span>{t.downloadPngBtn}</span>
             </button>
           )}
 
-          <div className="grid grid-cols-3 gap-1">
+          <div className="grid grid-cols-3 gap-1.5">
             <button
+              type="button"
               onClick={() => onProcess(item.id)}
               disabled={item.status === 'processing'}
-              title={item.status === 'done' ? 'Обробити ще раз' : 'Обробити'}
-              className="h-6 rounded bg-surface-2 border border-border text-txt-dim flex items-center justify-center hover:border-accent hover:text-accent disabled:opacity-40 transition"
+              aria-label={item.status === 'done' ? t.reprocessItemAria : t.processItemAria}
+              title={item.status === 'done' ? t.reprocessItemAria : t.processItemAria}
+              className="h-9 rounded-control bg-surface border border-border-hi text-txt-dim hover:text-txt-strong hover:border-accent disabled:opacity-40 flex items-center justify-center transition-ui"
             >
-              {item.status === 'done' ? <RotateCcw size={11} /> : <Play size={11} />}
+              {item.status === 'done' ? <RotateCcw size={14} /> : <Play size={14} />}
             </button>
 
             <button
+              type="button"
               onClick={() => onEdit(item)}
               disabled={item.status === 'processing'}
-              title="Відкрити в редакторі"
-              className="h-6 rounded bg-surface-2 border border-border text-txt-dim flex items-center justify-center hover:border-accent hover:text-accent disabled:opacity-40 transition"
+              aria-label={t.editItemAria}
+              title={t.editItemAria}
+              className="h-9 rounded-control bg-surface border border-border-hi text-txt-dim hover:text-txt-strong hover:border-accent disabled:opacity-40 flex items-center justify-center transition-ui"
             >
-              <Edit3 size={11} />
+              <Edit3 size={14} />
             </button>
 
             <button
+              type="button"
               onClick={() => onRemove(item.id)}
               disabled={item.status === 'processing'}
-              title="Видалити"
-              className="h-6 rounded bg-surface-2 border border-error/35 text-error/80 flex items-center justify-center hover:bg-error/10 hover:text-error disabled:opacity-40 transition"
+              aria-label={t.removeItemAria}
+              title={t.removeItemAria}
+              className="h-9 rounded-control bg-surface border border-border-hi text-txt-dim hover:text-error hover:border-error disabled:opacity-40 flex items-center justify-center transition-ui"
             >
-              <Trash2 size={11} />
+              <Trash2 size={14} />
             </button>
           </div>
         </div>
       </div>
-    </div>
+    </article>
   );
 }

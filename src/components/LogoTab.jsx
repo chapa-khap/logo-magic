@@ -1,13 +1,25 @@
-import React, { useRef } from 'react';
-import { ImagePlus, Cog, Download } from 'lucide-react';
+import React, { useRef, useState } from 'react';
+import {
+  UploadCloud,
+  Play,
+  Sparkles,
+  Zap,
+  Download,
+  Trash2,
+  FlaskConical,
+} from 'lucide-react';
 import QueueCard from './QueueCard';
 import InfoTooltip from './InfoTooltip';
+import BeforeAfterInline from './BeforeAfterInline';
 
 export default function LogoTab({
+  t,
   items,
   logoMethod,
   setLogoMethod,
   onAddFiles,
+  onLoadDemo,
+  onOpenShowcase,
   onProcessOne,
   onProcessAll,
   onEdit,
@@ -15,60 +27,60 @@ export default function LogoTab({
   onDownloadOne,
   onDownloadAll,
   onRemove,
+  onClearDone,
+  onClearAll,
 }) {
-  const inputRef = useRef(null);
+  const fileInputRef = useRef(null);
+  const [dragging, setDragging] = useState(false);
+
+  const pendingCount = items.filter((i) => i.status === 'pending').length;
+  const doneCount = items.filter((i) => i.status === 'done').length;
 
   const handleDrop = (e) => {
     e.preventDefault();
-    e.currentTarget.classList.remove('border-accent', 'bg-accent/5');
+    setDragging(false);
     if (e.dataTransfer.files?.length) {
       onAddFiles([...e.dataTransfer.files]);
     }
   };
 
-  const hasDone = items.some((i) => i.status === 'done');
-  const hasPending = items.some((i) => i.status === 'pending');
-
-  const countLabel =
-    items.length === 1
-      ? 'файл'
-      : items.length > 1 && items.length < 5
-      ? 'файли'
-      : 'файлів';
-
   return (
-    <div className="flex-1 min-h-0 grid grid-cols-1 lg:grid-cols-[330px_1fr] xl:grid-cols-[350px_1fr] gap-4 lg:h-full">
-      {/* LEFT COLUMN: ADAPTIVE UPLOAD TOP + PINNED SETTINGS AT BOTTOM */}
-      <div className="flex flex-col gap-4 lg:h-full min-h-0 lg:overflow-y-auto pr-0.5">
-        {/* UPLOAD CARD (stretches dynamically with window height, enforces safe minimum) */}
-        <div className="bg-surface border border-border rounded-xl p-4 flex-1 min-h-[210px] flex flex-col">
-          <div className="shrink-0 flex items-center justify-between gap-2 mb-3">
-            <span className="font-display text-[11px] font-bold tracking-widest uppercase text-accent">
-              Завантажити логотипи
-            </span>
-            <InfoTooltip text="Підтримуються формати PNG, JPG, WEBP, SVG (можна вибрати кілька файлів одночасно). Швидка вставка з буфера обміну — Ctrl+V." />
-          </div>
-
+    <div className="flex-1 min-h-0 flex gap-5 overflow-hidden animate-panel-in">
+      {/* LEFT COLUMN: UPLOAD & CLEANUP SETTINGS */}
+      <aside className="w-[364px] shrink-0 flex flex-col gap-4 overflow-y-auto pr-0.5">
+        {/* Upload Card */}
+        <section className="bg-surface border border-border rounded-card p-5 flex flex-col gap-4">
           <div
-            onClick={() => inputRef.current?.click()}
+            role="button"
+            tabIndex={0}
+            onClick={() => fileInputRef.current?.click()}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' || e.key === ' ') {
+                e.preventDefault();
+                fileInputRef.current?.click();
+              }
+            }}
             onDragOver={(e) => {
               e.preventDefault();
-              e.currentTarget.classList.add('border-accent', 'bg-accent/5');
+              setDragging(true);
             }}
-            onDragLeave={(e) => {
-              e.currentTarget.classList.remove('border-accent', 'bg-accent/5');
-            }}
+            onDragLeave={() => setDragging(false)}
             onDrop={handleDrop}
-            className="flex-1 min-h-[104px] border-2 border-dashed border-border rounded-lg p-4 text-center cursor-pointer bg-surface-2 hover:border-accent hover:bg-accent/5 transition flex flex-col items-center justify-center"
+            className={`min-h-[156px] rounded-card border-2 border-dashed p-5 text-center cursor-pointer flex flex-col items-center justify-center gap-2 transition-ui ${
+              dragging
+                ? 'border-accent bg-accent-soft'
+                : 'border-border-hi bg-surface-2 hover:border-accent hover:bg-accent-soft'
+            }`}
           >
-            <ImagePlus className="mb-2 text-txt-dim opacity-75" size={26} />
-            <div className="text-xs text-txt-dim">
-              <strong className="text-accent">Клікніть для вибору</strong> або перетягніть
+            <UploadCloud size={28} className="text-accent-txt" aria-hidden="true" />
+            <div className="text-[13px] font-semibold text-txt-strong">
+              {t.uploadLogoTitle}
             </div>
+            <div className="text-[12px] text-txt-dim">{t.uploadHint}</div>
           </div>
 
           <input
-            ref={inputRef}
+            ref={fileInputRef}
             type="file"
             accept=".png,.jpg,.jpeg,.webp,.svg"
             multiple
@@ -79,83 +91,177 @@ export default function LogoTab({
             }}
           />
 
+          {/* Primary CTA (44px height, #DC2626 accent, white text) */}
           <button
+            type="button"
             onClick={onProcessAll}
-            disabled={!hasPending}
-            className="shrink-0 w-full mt-3.5 h-10 rounded-lg bg-accent text-[#08090a] font-display font-extrabold text-xs tracking-wider uppercase flex items-center justify-center gap-2 shadow-[0_0_18px_rgba(0,231,138,0.2)] hover:brightness-105 disabled:opacity-40 disabled:shadow-none transition"
+            disabled={pendingCount === 0}
+            className="w-full h-11 px-4 rounded-control bg-accent hover:bg-accent-hover disabled:opacity-40 text-white text-[13px] font-semibold flex items-center justify-center gap-2 transition-ui"
           >
-            <Cog size={15} /> Обробити всі в черзі
-          </button>
-        </div>
-
-        {/* SETTINGS CARD (PINNED TO THE BOTTOM EDGE) */}
-        <div className="shrink-0 mt-auto bg-surface border border-border rounded-xl p-4">
-          <div className="flex items-center justify-between gap-2 mb-3">
-            <span className="font-display text-[11px] font-bold tracking-widest uppercase text-accent">
-              Налаштування логотипів
+            <Play size={15} />
+            <span>
+              {t.processPending} {pendingCount > 0 ? `(${pendingCount})` : ''}
             </span>
-            <InfoTooltip text="Браузер — миттєве локальне видалення однотонного фону з країв без API ключа. Gemini AI — реконструкція деталей і підвищення чіткості з подальшим видаленням фону." />
-          </div>
+          </button>
 
-          <div className="text-[11px] font-semibold uppercase tracking-wider text-txt-faint mb-2">
-            Метод обробки та видалення фону
+          <button
+            type="button"
+            onClick={onLoadDemo}
+            className="w-full h-10 px-4 rounded-control bg-surface-2 border border-border-hi text-[13px] font-medium text-txt hover:text-txt-strong hover:border-accent flex items-center justify-center gap-2 transition-ui"
+          >
+            <FlaskConical size={14} className="text-txt-dim" />
+            <span>{t.loadDemoSample}</span>
+          </button>
+        </section>
+
+        {/* Cleanup Method Card */}
+        <section className="bg-surface border border-border rounded-card p-5 space-y-3">
+          <div className="flex items-center justify-between">
+            <h2 className="text-[14px] font-semibold text-txt-strong">
+              {t.methodSectionTitle}
+            </h2>
+            <InfoTooltip text={t.methodLogoTooltip} />
           </div>
 
           <div className="space-y-2">
             {[
-              { id: 'browser', title: 'Браузер (миттєво)', badge: 'Безкоштовно' },
-              { id: 'gemini', title: 'Gemini AI + видалення фону', badge: 'Реконструкція' },
-            ].map((opt) => (
-              <label
-                key={opt.id}
-                onClick={() => setLogoMethod(opt.id)}
-                className={`flex items-center gap-2.5 p-2.5 rounded-lg border cursor-pointer text-xs transition ${
-                  logoMethod === opt.id
-                    ? 'border-accent bg-accent/10 text-txt'
-                    : 'border-border bg-surface-2 text-txt-dim hover:border-border-hi'
-                }`}
+              {
+                id: 'browser',
+                title: t.methodBrowserTitle,
+                desc: t.methodBrowserDesc,
+                Icon: Zap,
+              },
+              {
+                id: 'gemini',
+                title: t.methodGeminiTitle,
+                desc: t.methodGeminiDesc,
+                Icon: Sparkles,
+              },
+            ].map(({ id, title, desc, Icon }) => {
+              const active = logoMethod === id;
+              return (
+                <button
+                  key={id}
+                  type="button"
+                  onClick={() => setLogoMethod(id)}
+                  className={`w-full p-3.5 rounded-control border text-left flex items-start gap-3 transition-ui ${
+                    active
+                      ? 'border-accent bg-accent-soft'
+                      : 'border-border bg-surface-2 hover:border-border-hi'
+                  }`}
+                >
+                  <Icon
+                    size={17}
+                    className={`mt-0.5 shrink-0 ${
+                      active ? 'text-accent-txt' : 'text-txt-dim'
+                    }`}
+                  />
+                  <div>
+                    <div className="text-[13px] font-semibold text-txt-strong">{title}</div>
+                    <div className="text-[12px] text-txt-dim mt-0.5">{desc}</div>
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+        </section>
+      </aside>
+
+      {/* RIGHT COLUMN: QUEUE WORKSPACE */}
+      <section className="flex-1 min-w-0 bg-surface border border-border rounded-card p-5 flex flex-col overflow-hidden">
+        <div className="shrink-0 flex items-center justify-between gap-4 pb-4 border-b border-border">
+          <div className="flex items-center gap-2.5" aria-live="polite">
+            <h2 className="text-[15px] font-semibold text-txt-strong">{t.queueTitle}</h2>
+            <span className="px-2.5 py-0.5 rounded-pill bg-surface-2 border border-border text-[12px] font-medium tabular-nums text-txt-dim">
+              {t.filesCount(items.length)}
+            </span>
+            {doneCount > 0 && (
+              <span className="px-2.5 py-0.5 rounded-pill bg-success/10 border border-success/30 text-[12px] font-semibold tabular-nums text-success">
+                {t.doneCount(doneCount)}
+              </span>
+            )}
+          </div>
+
+          <div className="flex items-center gap-2">
+            {doneCount > 0 && (
+              <>
+                <button
+                  type="button"
+                  onClick={onDownloadAll}
+                  className="h-9 px-3.5 rounded-control bg-accent hover:bg-accent-hover text-white text-[12px] font-semibold flex items-center gap-1.5 transition-ui"
+                >
+                  <Download size={14} />
+                  <span>{t.downloadZipBtn}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={onClearDone}
+                  className="h-9 px-3 rounded-control bg-surface-2 border border-border-hi text-[12px] font-medium text-txt-dim hover:text-txt-strong transition-ui"
+                >
+                  {t.clearDoneBtn}
+                </button>
+              </>
+            )}
+            {items.length > 0 && (
+              <button
+                type="button"
+                onClick={onClearAll}
+                className="h-9 px-3 rounded-control bg-surface-2 border border-border-hi text-[12px] font-medium text-txt-dim hover:text-error hover:border-error flex items-center gap-1.5 transition-ui"
               >
-                <input
-                  type="radio"
-                  name="logo-method"
-                  checked={logoMethod === opt.id}
-                  onChange={() => setLogoMethod(opt.id)}
-                  className="accent-accent"
-                />
-                <span className="font-medium truncate">{opt.title}</span>
-                <span className="ml-auto text-[11px] text-txt-faint shrink-0">{opt.badge}</span>
-              </label>
-            ))}
+                <Trash2 size={13} />
+                <span>{t.clearAllBtn}</span>
+              </button>
+            )}
           </div>
         </div>
-      </div>
 
-      {/* RIGHT COLUMN: FIXED PANEL WHERE ONLY TILES SCROLL */}
-      <div className="bg-surface border border-border rounded-xl p-4 lg:h-full min-h-[360px] lg:min-h-0 flex flex-col overflow-hidden">
-        <div className="shrink-0 flex items-center justify-between gap-3 mb-3">
-          <div className="font-display text-xs font-bold tracking-wider uppercase text-txt-faint tabular-nums">
-            Черга — {items.length} {countLabel}
-          </div>
-          {hasDone && (
-            <button
-              onClick={onDownloadAll}
-              className="h-8 px-3.5 rounded-lg bg-surface-2 border border-border text-xs font-medium text-txt-dim flex items-center gap-1.5 hover:border-accent hover:text-accent transition"
-            >
-              <Download size={14} /> Завантажити всі ZIP
-            </button>
-          )}
-        </div>
-
-        <div className="flex-1 min-h-0 overflow-y-auto pr-1">
+        {/* Queue Grid or Rich Empty State */}
+        <div className="flex-1 min-h-0 overflow-y-auto pt-4 pr-1">
           {items.length === 0 ? (
-            <div className="h-full min-h-[240px] rounded-lg border border-dashed border-border bg-surface-2/40 flex items-center justify-center p-4 text-center text-xs text-txt-faint">
-              Черга порожня
+            <div className="h-full min-h-[340px] rounded-card border border-dashed border-border-hi bg-surface-2/50 flex items-center justify-center p-6">
+              <div className="w-full max-w-[820px] grid grid-cols-2 gap-6 items-center">
+                <div className="space-y-3.5 text-left">
+                  <h3 className="text-[16px] font-semibold text-txt-strong">
+                    {t.emptyQueueTitle}
+                  </h3>
+                  <p className="text-[13px] text-txt-dim leading-relaxed">
+                    {t.emptyQueueDesc}
+                  </p>
+
+                  <div className="space-y-1.5 p-3.5 rounded-control bg-surface border border-border text-[12px] text-txt-dim">
+                    <div>{t.emptyStep1}</div>
+                    <div>{t.emptyStep2}</div>
+                    <div>{t.emptyStep3}</div>
+                  </div>
+
+                  <div className="flex items-center gap-2.5 pt-1 flex-wrap">
+                    <button
+                      type="button"
+                      onClick={onLoadDemo}
+                      className="h-10 px-4 rounded-control bg-accent hover:bg-accent-hover text-white text-[13px] font-semibold flex items-center gap-2 transition-ui"
+                    >
+                      <FlaskConical size={14} />
+                      <span>{t.tryDemoLogoBtn}</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={onOpenShowcase}
+                      className="h-10 px-3.5 rounded-control bg-surface border border-border-hi text-[13px] font-medium text-txt hover:text-txt-strong transition-ui"
+                    >
+                      {t.openShowcaseBtn}
+                    </button>
+                  </div>
+                </div>
+
+                <BeforeAfterInline t={t} kind="logo" />
+              </div>
             </div>
           ) : (
-            <div className="grid grid-cols-[repeat(auto-fill,minmax(132px,1fr))] gap-2.5 content-start">
+            <div className="grid grid-cols-[repeat(auto-fill,minmax(186px,1fr))] gap-3.5 content-start">
               {items.map((item) => (
                 <QueueCard
                   key={item.id}
+                  t={t}
                   item={item}
                   onProcess={onProcessOne}
                   onEdit={onEdit}
@@ -167,7 +273,7 @@ export default function LogoTab({
             </div>
           )}
         </div>
-      </div>
+      </section>
     </div>
   );
 }

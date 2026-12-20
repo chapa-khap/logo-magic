@@ -1,112 +1,124 @@
-export const LOGO_PROMPT = `Professional image editor task: process this sports team logo.
+export function getLogoPrompt(model = 'gemini-nano-banana-3') {
+  const supportsNativeAlpha = model === 'gemini-nano-banana-3';
 
-BACKGROUND
-Replace the background with pure white #FFFFFF — flat and uniform. No gradients, no vignette, no shadows.
+  const bgInstruction = supportsNativeAlpha
+    ? `BACKGROUND & ALPHA CHANNEL
+Output a clean, native transparent background (PNG alpha = 0) using object segmentation.
+Remove all surrounding backdrop rectangles, compression noise, and paper/screen textures.
+Zero outer drop shadows, zero white halo, zero semi-transparent background haze.`
+    : `BACKGROUND
+Replace the entire background with pure flat white #FFFFFF (RGB 255, 255, 255).
+Zero gradients, zero vignette, zero drop shadows.`;
 
-QUALITY ENHANCEMENT
-Sharpen the logo — increase clarity, crispness, and visual definition.
-Do NOT change textures, materials, patterns, or structural details.
-Do NOT alter, remove, or modify any text, lettering, or typography in the logo.
-Preserve all colors, gradients, shadows, and glows exactly as they are.
-Reconstruct any blurry or degraded areas while maintaining the original style.
+  return `Professional brand designer & vector restoration task: clean up and reconstruct this logo or emblem.
 
-EDGES
-Sharp, pixel-perfect edges. No white fringe, no aliasing artifacts.
+${bgInstruction}
 
-OUTPUT
-1:1 square PNG, white background, tight crop — logo fills canvas edge to edge.`;
+FIDELITY & CLARITY
+Sharpen edges, curves, and fine geometry — restore crispness and clean visual definition.
+Reconstruct blurry, pixelated, or JPEG-compressed areas while remaining faithful to the original design.
+Do NOT alter, misspell, remove, or redesign any lettering, monogram, or typography.
+Preserve exact brand colors, internal gradients, and proportions.
 
-const BASE_PHOTO_PRESERVATION_RULES = `CORE MODE: STRICT PHOTOGRAPHIC CUTOUT & RETOUCH (NOT AI RE-GENERATION)
-Treat this strictly as a real raw sports photograph being isolated and framed — NOT a CGI render, illustration, or synthetic portrait.
-The final image must look 100% like an authentic, unretouched DSLR telephoto sports photograph cut out onto a pure white background.
+EDGES & FRAMING
+Crisp, clean anti-aliased outer edges without color fringing.
+1:1 square format, centered with balanced tight margins.`;
+}
 
-FACE, EXPRESSION & POSE — DO NOT REDRAW OR SYNTHESIZE
-Keep the athlete's exact photographed face, bone structure, eye shape, gaze, natural facial expression, and natural head angle from the source photo.
-Do NOT force a fake passport stare and do NOT rotate or re-sculpt an angled head into a synthetic front-facing CGI face. Only level an extreme camera tilt if necessary while keeping the real facial features untouched.
+const PORTRAIT_FRAMING_RULES = `FRAMING & SPATIAL CONTROL (STRICT)
+Output must be a 1:1 square portrait.
+HEAD-AND-SHOULDERS FRAMING ONLY: Frame strictly from just above the top of the hair/head (~4% top headroom) down to the collarbone / upper chest line.
+The bottom edge of the image MUST cut cleanly across the upper chest and shoulders.
+NEVER include the waist, stomach, lower torso, hands, or foreground objects.
+Center the head horizontally with balanced, natural shoulder symmetry.
 
-MICRO-DETAILS & OPTICAL REALISM — PRESERVE MAXIMUM DETAIL
-Preserve every real photographic micro-detail: visible skin pores, fine lines, under-eye texture, moles, freckles, scars, subtle facial asymmetry, natural sweat sheen, individual beard/stubble/eyebrow hairs, hairline, and flyaway hair strands.
-Preserve original directional lighting, natural shadow depth on the face and neck, real eye catchlights, and natural camera sensor grain.
-STRICT ANTI-AI / ANTI-PLASTIC GUARDRAILS: Zero skin smoothing, zero airbrushing, zero beauty filter, zero waxy or plastic skin, zero 3D/video-game look, zero artificial studio rim-lights or HDR glow.
-If the source photo is slightly soft or low-resolution, restore crisp optical focus with subtle natural photographic grain rather than smooth synthetic redrawing. Remove only acute fresh match blood if present.
+IDENTITY & TEXTURE PRESERVATION
+Preserve the exact facial identity, bone structure, eye color, skin tone, natural skin texture, pores, moles, glasses, hairstyle, and facial hair.
+Do NOT over-smooth, airbrush, plasticize, or alter facial features.
+Maintain a calm, natural, front-facing studio expression looking straight toward the camera.`;
 
-FULL-WIDTH 1:1 BUST FRAMING (NO EMPTY SHOULDER MARGINS)
-Output a 1:1 square close-up head-and-shoulders bust portrait.
-Leave minimal ~2% white headroom above the top of the hair.
-Crop tightly across the upper chest / deltoids so the athlete's shoulders span wide across the FULL horizontal width of the lower frame (touching or bleeding cleanly through the left and right edges near the bottom), with the chest flush against the bottom edge.
-Do NOT zoom out and do NOT leave wide empty white margins to the left and right of the shoulders. Never show the waist, lower torso, or hands.
-
-BACKGROUND (STRICT)
-Replace the entire background behind the athlete with pure flat white #FFFFFF (RGB 255, 255, 255) — zero gradients, zero drop shadows, zero vignette, zero stadium elements.`;
-
-export const SPORT_PROMPTS = {
-  football: {
-    label: 'Футбол (Gemini AI)',
-    prompt: `Professional sports photo retoucher task: isolate and frame this real football (soccer) player photograph into a full-width 1:1 head-and-shoulders bust on pure white #FFFFFF while preserving 100% authentic photographic realism.
-
-${BASE_PHOTO_PRESERVATION_RULES}
-
-KIT & DETAILS (FOOTBALL)
-Preserve the exact original football jersey or training top, collar stitching, fabric weave/mesh texture, authentic cloth folds, team colors, embroidered crest, and printed sponsor details exactly as photographed. Only remove intrusive foreground obstructions (a raised hand, ball, microphone, or another player's arm/shoulder).`
-  },
-  tennis: {
-    label: 'Теніс (Gemini AI)',
-    prompt: `Professional sports photo retoucher task: isolate and frame this real tennis player photograph into a full-width 1:1 head-and-shoulders bust on pure white #FFFFFF while preserving 100% authentic photographic realism.
-
-${BASE_PHOTO_PRESERVATION_RULES}
-
-KIT & DETAILS (TENNIS)
-Preserve the exact tennis polo, athletic shirt, cap, visor, or headband, fabric texture, logos, and real hair/sweat details exactly as photographed. Only remove any tennis racket, ball, towel, or raised arm crossing in front of the chest or face.`
-  },
-  basketball: {
-    label: 'Баскетбол (Gemini AI)',
-    prompt: `Professional sports photo retoucher task: isolate and frame this real basketball player photograph into a full-width 1:1 head-and-shoulders bust on pure white #FFFFFF while preserving 100% authentic photographic realism.
-
-${BASE_PHOTO_PRESERVATION_RULES}
-
-KIT & DETAILS (BASKETBALL)
-Preserve the exact basketball jersey straps, ribbed neckline, mesh perforations, undershirt, headband, tattoos, and skin/fabric micro-texture exactly as photographed. Only remove any basketball, raised shooting arm blocking the frame, or nearby players.`
-  },
-  amfoot: {
-    label: 'Американський футбол (Gemini AI)',
-    prompt: `Professional sports photo retoucher task: isolate and frame this real American football player photograph into a full-width 1:1 head-and-shoulders bust on pure white #FFFFFF while preserving 100% authentic photographic realism.
-
-${BASE_PHOTO_PRESERVATION_RULES}
-
-KIT & DETAILS (AMERICAN FOOTBALL)
-Preserve the exact jersey collar, shoulder section, fabric stitching, team numbers/patches, and real facial details verbatim. If the player is photographed without a helmet, keep their exact real face and hair. If wearing a helmet, preserve the authentic photographed helmet/face details without inventing a synthetic face, framing tightly so the wide shoulder pads fill the full lower width edge to edge.`
-  },
-  combat: {
-    label: 'Бокс / MMA (Gemini AI)',
-    prompt: `Professional sports photo retoucher task: isolate and frame this real combat athlete photograph into a full-width 1:1 head-and-shoulders bust on pure white #FFFFFF while preserving 100% authentic photographic realism.
-
-${BASE_PHOTO_PRESERVATION_RULES}
-
-APPEARANCE & EQUIPMENT (BOXING / MMA)
-Preserve 100% of the fighter's real rugged skin texture, pores, scars, brow ridges, cauliflower ears, tattoos, beard/stubble, and real lighting.
-Remove raised gloves, hand wraps, fists blocking the chest/chin, headgear, mouthguard, or championship belts.
-Male fighters: bare shoulders/collarbone matching their exact real skin tone, tattoos, and photographic grain (if wearing a hoodie/robe/t-shirt, cleanly reveal natural bare upper shoulders). Female fighters: keep athletic top / sports bra straps exactly as photographed.`
-  },
-  general: {
-    label: 'Загальний спорт (Gemini AI)',
-    prompt: `Professional sports photo retoucher task: isolate and frame this real athlete photograph into a full-width 1:1 head-and-shoulders bust on pure white #FFFFFF while preserving 100% authentic photographic realism.
-
-${BASE_PHOTO_PRESERVATION_RULES}
-
-CLOTHING & DETAILS
-Preserve all upper-shoulder clothing, jersey collar, fabric micro-texture, team colors, and logos exactly as worn in the original photograph, removing only distracting foreground obstructions.`
-  }
-};
-
-export const LOCAL_PLAYER_MODES = {
+export const LOCAL_PORTRAIT_MODES = {
   local_bg_bust: {
-    label: 'Без ШІ — Видалити фон + центрувати по груди',
+    label: {
+      en: 'Remove background + 1:1 chest crop',
+      uk: 'Видалити фон + кроп по груди 1:1',
+    },
     removeBg: true,
     autoBustCrop: true,
   },
   local_crop_only: {
-    label: 'Без ШІ — Тільки центрування та підрізка країв',
+    label: {
+      en: 'Center & 1:1 chest crop only (keep background)',
+      uk: 'Тільки центрування та кроп по груди 1:1 (без видалення фону)',
+    },
     removeBg: false,
     autoBustCrop: true,
+  },
+};
+
+export const PORTRAIT_PROMPTS = {
+  headshot_clean: {
+    label: {
+      en: 'Clean 1:1 chest headshot (transparent cutout)',
+      uk: 'Портрет по груди 1:1 (прозорий фон)',
+    },
+    defaultRemoveBg: true,
+    prompt: `You are a professional studio portrait retoucher. Transform the provided person's photo into a clean, standardized 1:1 head-and-shoulders cutout portrait.
+
+${PORTRAIT_FRAMING_RULES}
+
+BACKGROUND & ALPHA
+If native alpha transparency is supported, output a clean transparent background (alpha = 0) with natural hair-edge segmentation; otherwise place the subject on a pure flat white #FFFFFF background with zero shadows or gradients.
+
+ATTIRE & CLEANUP
+Keep the person's original collar, shirt, jacket, or neckline cleanly intact as worn in the source image. Remove any distracting background elements, microphones, or overlapping objects.`,
+  },
+
+  portrait_white: {
+    label: {
+      en: 'Studio portrait on pure white background',
+      uk: 'Студійний портрет на чисто білому фоні',
+    },
+    defaultRemoveBg: false,
+    prompt: `You are a professional studio portrait photographer and retoucher. Transform the provided photo into a clean, standardized 1:1 head-and-shoulders portrait on a pure white backdrop.
+
+${PORTRAIT_FRAMING_RULES}
+
+BACKGROUND (STRICT PURE WHITE)
+Place the subject against a pure, uniform flat white #FFFFFF background (RGB 255, 255, 255) with clean studio separation and zero harsh backdrop shadows or vignettes.
+
+ATTIRE & LIGHTING
+Preserve the person's original upper-chest clothing and neckline while balancing harsh uneven ambient shadows into soft, neutral studio lighting.`,
+  },
+
+  group_extract: {
+    label: {
+      en: 'Group photo → solo 1:1 headshot',
+      uk: 'Групове фото → окремий портрет 1:1',
+    },
+    defaultRemoveBg: true,
+    prompt: `You are a professional portrait retoucher. Isolate the primary centered person from this group or candid photo and reconstruct a clean solo 1:1 head-and-shoulders portrait.
+
+${PORTRAIT_FRAMING_RULES}
+
+ISOLATION & RECONSTRUCTION
+Completely remove neighboring people, overlapping arms/shoulders in the background, and environmental clutter.
+Cleanly reconstruct any slightly occluded shoulder edge so the subject's posture and attire look natural and symmetrical.
+Output on a native transparent background (alpha = 0) if supported, or pure flat white #FFFFFF.`,
+  },
+
+  restore_lighting: {
+    label: {
+      en: 'Clarity & studio lighting restoration',
+      uk: 'Реконструкція чіткості та студійного світла',
+    },
+    defaultRemoveBg: true,
+    prompt: `You are a professional archival & editorial portrait retoucher. Restore clarity, sharp focus, and balanced lighting to this low-resolution or unevenly lit portrait while framing as a 1:1 head-and-shoulders headshot.
+
+${PORTRAIT_FRAMING_RULES}
+
+CLARITY & LIGHTING
+Remove compression artifacts, motion softness, and color cast while preserving authentic skin texture, hair strands, eyewear, and fabric detail.
+Output on a native transparent background (alpha = 0) if supported, or pure flat white #FFFFFF.`,
   },
 };
