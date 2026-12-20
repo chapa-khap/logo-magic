@@ -226,7 +226,7 @@ export default function EditorModal({ item, type, onClose, onSave, notify }) {
     setActiveTool(null);
     fitToScreen(c.width, c.height);
     pushHistory();
-    notify('Кадрування застосовано ✓', 'ok');
+    notify('Кадрування застосовано', 'ok');
   }, [cropRect, fitToScreen, pushHistory, notify]);
 
   // Keyboard shortcuts
@@ -687,7 +687,7 @@ export default function EditorModal({ item, type, onClose, onSave, notify }) {
     ctx.drawImage(img, 0, 0);
     fitToScreen(c.width, c.height);
     pushHistory();
-    notify('Портрет вирівняно по груди (1024×1024) ✓', 'ok');
+    notify('Портрет вирівняно по груди (1024×1024)', 'ok');
   };
 
   const handleAutoTrim = async () => {
@@ -714,7 +714,7 @@ export default function EditorModal({ item, type, onClose, onSave, notify }) {
     ctx.drawImage(img, ox, oy);
     fitToScreen(side, side);
     pushHistory();
-    notify('Пусті краї щільно підрізано (1:1) ✓', 'ok');
+    notify('Пусті краї щільно підрізано (1:1)', 'ok');
   };
 
   const handleAutoRemoveBg = () => {
@@ -726,7 +726,7 @@ export default function EditorModal({ item, type, onClose, onSave, notify }) {
       targetHex: bgColor,
     });
     pushHistory();
-    notify('Фон з країв видалено ✓', 'ok');
+    notify('Фон з країв видалено', 'ok');
   };
 
   const initCrop = (aspect) => {
@@ -913,7 +913,7 @@ export default function EditorModal({ item, type, onClose, onSave, notify }) {
 
   return (
     <div
-      className="fixed inset-0 z-50 bg-black/85 flex items-center justify-center p-2 sm:p-4"
+      className="fixed inset-0 z-50 bg-black/85 flex items-center justify-center p-2 sm:p-4 font-sans"
       onMouseUp={onWrapMouseUp}
     >
       <div className="w-full max-w-[1280px] h-[93vh] bg-surface border border-border rounded-xl flex flex-col overflow-hidden shadow-2xl">
@@ -926,17 +926,17 @@ export default function EditorModal({ item, type, onClose, onSave, notify }) {
             type="text"
             value={fileName}
             onChange={(e) => setFileName(e.target.value)}
-            className="ml-1 px-2.5 py-1 w-44 sm:w-52 bg-surface-2 border border-border rounded text-xs font-mono text-txt focus:outline-none focus:border-accent"
+            className="ml-1 px-2.5 py-1 w-44 sm:w-52 bg-surface-2 border border-border rounded text-xs font-sans font-medium text-txt focus:outline-none focus:border-accent"
             placeholder="Назва файлу"
           />
 
-          <span className="hidden md:inline font-mono text-[11px] text-txt-faint px-2 py-0.5 rounded bg-surface-2 border border-border">
+          <span className="hidden md:inline font-sans tabular-nums text-[11px] text-txt-faint px-2 py-0.5 rounded bg-surface-2 border border-border">
             {canvasSize.w} × {canvasSize.h}px
           </span>
 
           <div className="flex-1" />
 
-          <span className="text-[11px] font-mono text-txt-faint hidden sm:inline">
+          <span className="text-[11px] font-sans tabular-nums text-txt-faint hidden sm:inline">
             Крок {Math.max(0, histIndex)} / {Math.max(0, historyRef.current.length - 1)}
           </span>
 
@@ -966,7 +966,7 @@ export default function EditorModal({ item, type, onClose, onSave, notify }) {
 
         {/* BODY */}
         <div className="flex-1 flex min-h-0 overflow-hidden">
-          {/* CANVAS STAGE */}
+          {/* CANVAS STAGE (DARK SUBTLE GRID) */}
           <div
             ref={wrapRef}
             onMouseDown={onWrapMouseDown}
@@ -1036,9 +1036,9 @@ export default function EditorModal({ item, type, onClose, onSave, notify }) {
                   width: cropRect.w * scale,
                   height: cropRect.h * scale,
                 }}
-                className="border-2 border-accent ring-1 ring-white/35 shadow-[0_0_0_9999px_rgba(3,4,6,0.78)] cursor-move z-20"
+                className="border-2 border-accent ring-1 ring-white/35 shadow-[0_0_0_9999px_rgba(3,4,6,0.75)] cursor-move z-20"
               >
-                <div className="pointer-events-none absolute -top-7 left-0 px-2 py-0.5 rounded bg-black/80 border border-accent/40 text-[10px] font-mono text-accent whitespace-nowrap">
+                <div className="pointer-events-none absolute -top-7 left-0 px-2 py-0.5 rounded bg-black/80 border border-accent/40 text-[10px] font-sans font-semibold tabular-nums text-accent whitespace-nowrap">
                   {cropModeLabel} · {cropRect.w} × {cropRect.h}px
                 </div>
 
@@ -1103,7 +1103,7 @@ export default function EditorModal({ item, type, onClose, onSave, notify }) {
               >
                 <ZoomOut size={14} />
               </button>
-              <span className="font-mono text-xs min-w-[44px] text-center">
+              <span className="font-sans font-semibold tabular-nums text-xs min-w-[44px] text-center">
                 {Math.round(scale * 100)}%
               </span>
               <button
@@ -1176,27 +1176,30 @@ export default function EditorModal({ item, type, onClose, onSave, notify }) {
               </div>
             </div>
 
-            {/* 2. TOOLS SELECTOR */}
+            {/* 2. TOOLS SELECTOR (ICON-ONLY UNIFORM BUTTONS) */}
             <div className="p-3.5 border-b border-border">
               <div className="flex items-center justify-between mb-2">
                 <span className="font-display text-[10px] font-bold tracking-wider uppercase text-txt-faint">
                   Інструменти
                 </span>
-                <InfoTooltip text="Оберіть інструмент для редагування полотна. Повторний клік по активному інструменту вимикає його (режим переміщення полотна мишею)." />
+                <InfoTooltip text="Чарівна паличка · Кадрування (Кроп) · Гумка · Розумна гумка (стирання за кольором). Повторний клік по активному інструменту вимикає його." />
               </div>
-              <div className="grid grid-cols-2 gap-1.5">
+
+              <div className="grid grid-cols-4 gap-1.5">
                 <button
                   onClick={() => {
                     setCropRect(null);
                     setActiveTool(activeTool === 'wand' ? null : 'wand');
                   }}
-                  className={`py-2 px-2.5 rounded-lg border text-xs font-semibold flex items-center gap-2 transition ${
+                  title="Чарівна паличка"
+                  aria-label="Чарівна паличка"
+                  className={`h-10 rounded-lg border flex items-center justify-center transition ${
                     activeTool === 'wand'
                       ? 'border-accent bg-accent/15 text-accent'
                       : 'border-border bg-surface-2 text-txt-dim hover:border-border-hi hover:text-txt'
                   }`}
                 >
-                  <Wand2 size={15} /> Паличка
+                  <Wand2 size={17} />
                 </button>
 
                 <button
@@ -1208,13 +1211,15 @@ export default function EditorModal({ item, type, onClose, onSave, notify }) {
                       initCrop(null);
                     }
                   }}
-                  className={`py-2 px-2.5 rounded-lg border text-xs font-semibold flex items-center gap-2 transition ${
+                  title="Кадрування (Кроп)"
+                  aria-label="Кадрування"
+                  className={`h-10 rounded-lg border flex items-center justify-center transition ${
                     activeTool === 'crop'
                       ? 'border-accent bg-accent/15 text-accent'
                       : 'border-border bg-surface-2 text-txt-dim hover:border-border-hi hover:text-txt'
                   }`}
                 >
-                  <Crop size={15} /> Кроп
+                  <Crop size={17} />
                 </button>
 
                 <button
@@ -1222,13 +1227,15 @@ export default function EditorModal({ item, type, onClose, onSave, notify }) {
                     setCropRect(null);
                     setActiveTool(activeTool === 'eraser' ? null : 'eraser');
                   }}
-                  className={`py-2 px-2.5 rounded-lg border text-xs font-semibold flex items-center gap-2 transition ${
+                  title="Гумка"
+                  aria-label="Гумка"
+                  className={`h-10 rounded-lg border flex items-center justify-center transition ${
                     activeTool === 'eraser'
                       ? 'border-accent bg-accent/15 text-accent'
                       : 'border-border bg-surface-2 text-txt-dim hover:border-border-hi hover:text-txt'
                   }`}
                 >
-                  <Eraser size={15} /> Гумка
+                  <Eraser size={17} />
                 </button>
 
                 <button
@@ -1236,28 +1243,36 @@ export default function EditorModal({ item, type, onClose, onSave, notify }) {
                     setCropRect(null);
                     setActiveTool(activeTool === 'smart_eraser' ? null : 'smart_eraser');
                   }}
-                  className={`py-2 px-2.5 rounded-lg border text-xs font-semibold flex items-center gap-1.5 transition ${
+                  title="Розумна гумка (стирання за кольором)"
+                  aria-label="Розумна гумка"
+                  className={`h-10 rounded-lg border relative flex items-center justify-center transition ${
                     activeTool === 'smart_eraser'
                       ? 'border-accent bg-accent/15 text-accent'
                       : 'border-border bg-surface-2 text-txt-dim hover:border-border-hi hover:text-txt'
                   }`}
                 >
-                  <Pipette size={14} /> Розумна гумка
+                  <Pipette size={17} />
+                  <span
+                    style={{ backgroundColor: smartColor }}
+                    className="w-2 h-2 rounded-full border border-black/60 absolute bottom-1.5 right-1.5"
+                  />
                 </button>
               </div>
             </div>
 
-            {/* 3. ERASER & SMART RETOUCH SETTINGS — OPENS ONLY WHEN ERASER OR SMART ERASER IS SELECTED */}
+            {/* 3. ERASER & SMART RETOUCH SETTINGS — OPENS WHEN ERASER OR SMART ERASER IS SELECTED */}
             {isBrushTool && (
               <div className="p-3.5 border-b border-border space-y-2.5 bg-surface-2/30">
                 <div className="flex justify-between items-center gap-2">
                   <div className="flex items-center gap-1.5">
                     <span className="font-display text-[10px] font-bold tracking-wider uppercase text-accent">
-                      Гумка та Розумна ретуш
+                      {activeTool === 'smart_eraser' ? 'Розумна гумка' : 'Гумка'}
                     </span>
                     <InfoTooltip text="Клавіші [ та ] змінюють розмір пензля. Затисніть Alt + клікніть по фону або ореолу біля волосся — розумна гумка стиратиме лише вибраний відтінок." />
                   </div>
-                  <span className="font-mono text-xs text-txt">{brushSize}px</span>
+                  <span className="font-sans font-semibold tabular-nums text-xs text-txt">
+                    {brushSize}px
+                  </span>
                 </div>
 
                 <input
@@ -1279,7 +1294,9 @@ export default function EditorModal({ item, type, onClose, onSave, notify }) {
                         onChange={(e) => setSmartColor(e.target.value)}
                         className="w-6 h-6 rounded border border-border bg-transparent cursor-pointer"
                       />
-                      <span className="font-mono text-[11px] text-txt-dim">{smartColor}</span>
+                      <span className="font-sans font-medium tabular-nums text-[11px] text-txt-dim">
+                        {smartColor}
+                      </span>
                       <button
                         onClick={() =>
                           setEyedropperTarget(eyedropperTarget === 'smart' ? null : 'smart')
@@ -1297,7 +1314,7 @@ export default function EditorModal({ item, type, onClose, onSave, notify }) {
                     <div className="space-y-1">
                       <div className="flex justify-between text-[11px] text-txt-dim">
                         <span>Допуск кольору</span>
-                        <span className="font-mono text-txt">{smartTol}</span>
+                        <span className="font-semibold tabular-nums text-txt">{smartTol}</span>
                       </div>
                       <input
                         type="range"
@@ -1313,75 +1330,77 @@ export default function EditorModal({ item, type, onClose, onSave, notify }) {
               </div>
             )}
 
-            {/* 4. MAGIC WAND SETTINGS */}
-            <div className="p-3.5 border-b border-border space-y-2.5">
-              <div className="flex items-center justify-between">
-                <span className="font-display text-[10px] font-bold tracking-wider uppercase text-txt-faint">
-                  Чарівна паличка та Фон
-                </span>
-                <InfoTooltip text="Налаштування для Чарівної палички та кнопки «Видалити фон». Якщо вимкнути «Тільки суміжні пікселі», паличка видалить обраний колір по всьому зображенню." />
-              </div>
-
-              <div className="space-y-1">
-                <div className="flex justify-between text-xs text-txt-dim">
-                  <span>Допуск палички</span>
-                  <span className="font-mono text-txt">{wandTol}</span>
+            {/* 4. MAGIC WAND SETTINGS — OPENS WHEN MAGIC WAND TOOL IS SELECTED */}
+            {activeTool === 'wand' && (
+              <div className="p-3.5 border-b border-border space-y-2.5 bg-surface-2/30">
+                <div className="flex items-center justify-between">
+                  <span className="font-display text-[10px] font-bold tracking-wider uppercase text-accent">
+                    Чарівна паличка та Фон
+                  </span>
+                  <InfoTooltip text="Налаштування для Чарівної палички та кнопки «Видалити фон». Якщо вимкнути «Тільки суміжні пікселі», паличка видалить обраний колір по всьому зображенню." />
                 </div>
-                <input
-                  type="range"
-                  min="1"
-                  max="120"
-                  value={wandTol}
-                  onChange={(e) => setWandTol(Number(e.target.value))}
-                  className="w-full"
-                />
-              </div>
 
-              <div className="space-y-1">
-                <div className="flex justify-between text-xs text-txt-dim">
-                  <span>Згладжування країв</span>
-                  <span className="font-mono text-txt">{wandSmooth}px</span>
+                <div className="space-y-1">
+                  <div className="flex justify-between text-xs text-txt-dim">
+                    <span>Допуск палички</span>
+                    <span className="font-semibold tabular-nums text-txt">{wandTol}</span>
+                  </div>
+                  <input
+                    type="range"
+                    min="1"
+                    max="120"
+                    value={wandTol}
+                    onChange={(e) => setWandTol(Number(e.target.value))}
+                    className="w-full"
+                  />
                 </div>
-                <input
-                  type="range"
-                  min="0"
-                  max="6"
-                  value={wandSmooth}
-                  onChange={(e) => setWandSmooth(Number(e.target.value))}
-                  className="w-full"
-                />
-              </div>
 
-              <label className="flex items-center gap-2 text-xs text-txt-dim cursor-pointer select-none">
-                <input
-                  type="checkbox"
-                  checked={wandContiguous}
-                  onChange={(e) => setWandContiguous(e.target.checked)}
-                  className="accent-accent rounded"
-                />
-                <span>Тільки суміжні пікселі</span>
-              </label>
+                <div className="space-y-1">
+                  <div className="flex justify-between text-xs text-txt-dim">
+                    <span>Згладжування країв</span>
+                    <span className="font-semibold tabular-nums text-txt">{wandSmooth}px</span>
+                  </div>
+                  <input
+                    type="range"
+                    min="0"
+                    max="6"
+                    value={wandSmooth}
+                    onChange={(e) => setWandSmooth(Number(e.target.value))}
+                    className="w-full"
+                  />
+                </div>
 
-              <div className="flex items-center gap-2 pt-0.5">
-                <span className="text-xs text-txt-dim">Фон країв:</span>
-                <input
-                  type="color"
-                  value={bgColor}
-                  onChange={(e) => setBgColor(e.target.value)}
-                  className="w-6 h-6 rounded border border-border bg-transparent cursor-pointer"
-                />
-                <button
-                  onClick={() => setEyedropperTarget(eyedropperTarget === 'bg' ? null : 'bg')}
-                  className={`px-2 py-1 rounded border text-xs flex items-center gap-1 transition ml-auto ${
-                    eyedropperTarget === 'bg'
-                      ? 'border-accent text-accent bg-accent/10'
-                      : 'border-border bg-surface-2 text-txt-dim hover:border-accent'
-                  }`}
-                >
-                  <Pipette size={11} /> Піпетка
-                </button>
+                <label className="flex items-center gap-2 text-xs text-txt-dim cursor-pointer select-none">
+                  <input
+                    type="checkbox"
+                    checked={wandContiguous}
+                    onChange={(e) => setWandContiguous(e.target.checked)}
+                    className="accent-accent rounded"
+                  />
+                  <span>Тільки суміжні пікселі</span>
+                </label>
+
+                <div className="flex items-center gap-2 pt-0.5">
+                  <span className="text-xs text-txt-dim">Фон країв:</span>
+                  <input
+                    type="color"
+                    value={bgColor}
+                    onChange={(e) => setBgColor(e.target.value)}
+                    className="w-6 h-6 rounded border border-border bg-transparent cursor-pointer"
+                  />
+                  <button
+                    onClick={() => setEyedropperTarget(eyedropperTarget === 'bg' ? null : 'bg')}
+                    className={`px-2 py-1 rounded border text-xs flex items-center gap-1 transition ml-auto ${
+                      eyedropperTarget === 'bg'
+                        ? 'border-accent text-accent bg-accent/10'
+                        : 'border-border bg-surface-2 text-txt-dim hover:border-accent'
+                    }`}
+                  >
+                    <Pipette size={11} /> Піпетка
+                  </button>
+                </div>
               </div>
-            </div>
+            )}
 
             {/* 5. CROP PRESETS */}
             <div className="p-3.5 space-y-2.5">
@@ -1415,7 +1434,7 @@ export default function EditorModal({ item, type, onClose, onSave, notify }) {
 
               {cropRect && (
                 <div className="pt-1 flex flex-col gap-1.5">
-                  <div className="text-[11px] font-mono text-accent flex justify-between">
+                  <div className="text-[11px] font-sans font-semibold tabular-nums text-accent flex justify-between">
                     <span>{cropModeLabel}:</span>
                     <span>
                       {cropRect.w} × {cropRect.h}px

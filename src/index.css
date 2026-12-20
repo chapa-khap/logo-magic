@@ -69,6 +69,22 @@
   font-display: swap;
 }
 
+@layer base {
+  html,
+  body,
+  button,
+  input,
+  select,
+  textarea,
+  optgroup,
+  option,
+  kbd,
+  code,
+  pre {
+    font-family: 'FixelText', -apple-system, BlinkMacSystemFont, sans-serif;
+  }
+}
+
 :root {
   --bg: #08090a;
   --surface: #0e1012;
@@ -113,18 +129,26 @@ body {
 }
 
 .checker-bg {
-  background: repeating-conic-gradient(#232323 0% 25%, #161616 0% 50%) 0 0 / 20px 20px;
+  background: repeating-conic-gradient(#232323 0% 25%, #161616 0% 50%) 0 0 / 16px 16px;
 }
 [data-theme="light"] .checker-bg {
-  background: repeating-conic-gradient(#dcdcdc 0% 25%, #f0f0f0 0% 50%) 0 0 / 20px 20px;
+  background: repeating-conic-gradient(#dcdcdc 0% 25%, #f0f0f0 0% 50%) 0 0 / 16px 16px;
 }
 
-/* Dark dimmed pasteboard vs illuminated active canvas/crop area in Editor */
+/* Dark graphite stage with barely visible subtle grid in Editor */
 .editor-stage-bg {
-  background-color: #050608;
+  background-color: #0c0e11;
+  background-image:
+    linear-gradient(to right, rgba(255, 255, 255, 0.035) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(255, 255, 255, 0.035) 1px, transparent 1px);
+  background-size: 24px 24px;
 }
 [data-theme="light"] .editor-stage-bg {
-  background-color: #b4bcc6;
+  background-color: #cfd5dc;
+  background-image:
+    linear-gradient(to right, rgba(0, 0, 0, 0.045) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(0, 0, 0, 0.045) 1px, transparent 1px);
+  background-size: 24px 24px;
 }
 
 .editor-checker-bg {

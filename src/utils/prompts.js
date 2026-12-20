@@ -93,12 +93,12 @@ Keep all upper-shoulder clothing, jersey collar, team colors, and logos exactly 
 
 export const LOCAL_PLAYER_MODES = {
   local_bg_bust: {
-    label: '⚡ Без ШІ — Видалити фон + центрувати по груди',
+    label: 'Без ШІ — Видалити фон + центрувати по груди',
     removeBg: true,
     autoBustCrop: true,
   },
   local_crop_only: {
-    label: '⚡ Без ШІ — Тільки центрування та підрізка країв',
+    label: 'Без ШІ — Тільки центрування та підрізка країв',
     removeBg: false,
     autoBustCrop: true,
   },

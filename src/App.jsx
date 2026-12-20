@@ -35,9 +35,9 @@ export default function App() {
   const [logoItems, setLogoItems] = useState([]);
   const [logoMethod, setLogoMethod] = useState('browser');
 
-  // Player queue
+  // Player queue (defaults to No-AI mode)
   const [playerItems, setPlayerItems] = useState([]);
-  const [playerMode, setPlayerMode] = useState('football');
+  const [playerMode, setPlayerMode] = useState('local_bg_bust');
   const [playerPrompt, setPlayerPrompt] = useState(SPORT_PROMPTS.football.prompt);
   const [autoRemoveBg, setAutoRemoveBg] = useState(true);
   const [autoBustCrop, setAutoBustCrop] = useState(true);
@@ -92,6 +92,13 @@ export default function App() {
     },
     [notify]
   );
+
+  const renameQueueItem = useCallback((type, id, newName) => {
+    const setter = type === 'logo' ? setLogoItems : setPlayerItems;
+    setter((prev) =>
+      prev.map((item) => (item.id === id ? { ...item, name: newName } : item))
+    );
+  }, []);
 
   // Global Ctrl+V Paste
   useEffect(() => {
@@ -232,9 +239,10 @@ export default function App() {
 
   const downloadItem = (item) => {
     if (!item?.result) return;
+    const baseName = item.name.replace(/\.[^.]+$/, '').trim() || 'image';
     const a = document.createElement('a');
     a.href = item.result;
-    a.download = `${item.name.replace(/\.[^.]+$/, '')}_processed.png`;
+    a.download = `${baseName}.png`;
     a.click();
   };
 
@@ -245,10 +253,17 @@ export default function App() {
     if (!list.length) return;
     const zip = new JSZip();
     const folder = zip.folder(`${type}s_processed`);
+    const usedNames = new Map();
+
     list.forEach((it) => {
       const b64 = it.result.split(',')[1];
-      folder.file(`${it.name.replace(/\.[^.]+$/, '')}_processed.png`, b64, { base64: true });
+      const base = it.name.replace(/\.[^.]+$/, '').trim() || 'image';
+      const count = usedNames.get(base) || 0;
+      usedNames.set(base, count + 1);
+      const finalFileName = count === 0 ? `${base}.png` : `${base}_${count + 1}.png`;
+      folder.file(finalFileName, b64, { base64: true });
     });
+
     const blob = await zip.generateAsync({ type: 'blob' });
     const a = document.createElement('a');
     a.href = URL.createObjectURL(blob);
@@ -258,7 +273,7 @@ export default function App() {
   };
 
   return (
-    <div className="min-h-screen flex flex-col bg-bg text-txt">
+    <div className="min-h-screen lg:h-screen lg:overflow-hidden flex flex-col bg-bg text-txt font-sans">
       <Header
         theme={theme}
         toggleTheme={() => setTheme((t) => (t === 'dark' ? 'light' : 'dark'))}
@@ -272,7 +287,7 @@ export default function App() {
       />
 
       {/* TABS (ONLY LOGO & PLAYER) */}
-      <div className="px-5 lg:px-7 bg-surface border-b border-border flex items-center gap-1 overflow-x-auto">
+      <div className="shrink-0 px-5 lg:px-7 bg-surface border-b border-border flex items-center gap-1 overflow-x-auto">
         {[
           { id: 'logo', label: 'Логотип', Icon: Shield, count: logoItems.length },
           { id: 'player', label: 'Фото гравця', Icon: User, count: playerItems.length },
@@ -289,7 +304,7 @@ export default function App() {
             <Icon size={14} />
             <span>{label}</span>
             {count > 0 && (
-              <span className="px-1.5 py-0.5 text-[10px] font-mono rounded bg-surface-3 text-txt-dim">
+              <span className="px-1.5 py-0.5 text-[10px] font-semibold tabular-nums rounded bg-surface-3 text-txt-dim">
                 {count}
               </span>
             )}
@@ -297,8 +312,8 @@ export default function App() {
         ))}
       </div>
 
-      {/* MAIN CONTENT */}
-      <main className="flex-1 p-4 lg:px-6 lg:py-5 max-w-[1640px] w-full mx-auto">
+      {/* MAIN CONTENT — FIXED VIEWPORT ON DESKTOP SO ONLY QUEUE TILES SCROLL */}
+      <main className="flex-1 min-h-0 p-4 lg:px-6 lg:py-4 max-w-[1680px] w-full mx-auto flex flex-col lg:overflow-hidden">
         {activeTab === 'logo' && (
           <LogoTab
             items={logoItems}
@@ -308,6 +323,7 @@ export default function App() {
             onProcessOne={processLogoOne}
             onProcessAll={() => processAll('logo')}
             onEdit={(item) => setEditorTarget({ type: 'logo', item })}
+            onRename={(id, newName) => renameQueueItem('logo', id, newName)}
             onDownloadOne={downloadItem}
             onDownloadAll={() => downloadZip('logo')}
             onRemove={(id) => setLogoItems((prev) => prev.filter((i) => i.id !== id))}
@@ -337,6 +353,7 @@ export default function App() {
             onProcessOne={processPlayerOne}
             onProcessAll={() => processAll('player')}
             onEdit={(item) => setEditorTarget({ type: 'player', item })}
+            onRename={(id, newName) => renameQueueItem('player', id, newName)}
             onDownloadOne={downloadItem}
             onDownloadAll={() => downloadZip('player')}
             onRemove={(id) => setPlayerItems((prev) => prev.filter((i) => i.id !== id))}
@@ -361,7 +378,7 @@ export default function App() {
               )
             );
             setEditorTarget(null);
-            notify('Зміни збережено ✓', 'ok');
+            notify('Зміни збережено', 'ok');
           }}
         />
       )}
@@ -384,7 +401,7 @@ export default function App() {
               value={keyInput}
               onChange={(e) => setKeyInput(e.target.value)}
               placeholder="AIza..."
-              className="w-full h-10 px-3 bg-surface-2 border border-border rounded font-mono text-xs text-txt mb-4 focus:outline-none focus:border-accent"
+              className="w-full h-10 px-3 bg-surface-2 border border-border rounded text-xs font-sans text-txt mb-4 focus:outline-none focus:border-accent"
             />
             <div className="flex justify-end gap-2">
               <button

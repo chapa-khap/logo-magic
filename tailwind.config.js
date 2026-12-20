@@ -9,8 +9,8 @@ export default {
     extend: {
       fontFamily: {
         sans: ['FixelText', '-apple-system', 'BlinkMacSystemFont', 'sans-serif'],
-        display: ['FixelDisplay', 'FixelText', 'sans-serif'],
-        mono: ['JetBrains Mono', 'monospace'],
+        display: ['FixelDisplay', 'FixelText', '-apple-system', 'BlinkMacSystemFont', 'sans-serif'],
+        mono: ['FixelText', '-apple-system', 'BlinkMacSystemFont', 'sans-serif'],
       },
       colors: {
         bg: 'var(--bg)',

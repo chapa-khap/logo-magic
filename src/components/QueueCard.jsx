@@ -1,14 +1,23 @@
 import React, { useEffect, useState } from 'react';
-import { Download, Edit3, Play, Trash2 } from 'lucide-react';
+import { Download, Edit3, Play, RotateCcw, Trash2, Pencil } from 'lucide-react';
 
 export default function QueueCard({
   item,
   onProcess,
   onEdit,
+  onRename,
   onDownload,
   onRemove,
 }) {
   const [previewSrc, setPreviewSrc] = useState(item.result || '');
+
+  const extMatch = item.name.match(/\.[^.]+$/)?.[0] || '.png';
+  const baseFromProp = item.name.replace(/\.[^.]+$/, '');
+  const [draftName, setDraftName] = useState(baseFromProp);
+
+  useEffect(() => {
+    setDraftName(item.name.replace(/\.[^.]+$/, ''));
+  }, [item.name]);
 
   useEffect(() => {
     if (item.result) {
@@ -21,6 +30,18 @@ export default function QueueCard({
       return () => URL.revokeObjectURL(url);
     }
   }, [item.result, item.file]);
+
+  const commitRename = () => {
+    const trimmed = draftName.trim();
+    if (!trimmed) {
+      setDraftName(baseFromProp);
+      return;
+    }
+    const nextFullName = `${trimmed}${extMatch}`;
+    if (nextFullName !== item.name && onRename) {
+      onRename(item.id, nextFullName);
+    }
+  };
 
   const statusMap = {
     pending: { label: 'Очікує', dot: 'bg-txt-faint' },
@@ -40,7 +61,7 @@ export default function QueueCard({
           : 'border-border hover:border-border-hi'
       }`}
     >
-      <div className="w-full aspect-square checker-bg flex items-center justify-center overflow-hidden p-2 relative group">
+      <div className="w-full aspect-square checker-bg flex items-center justify-center overflow-hidden p-1.5 relative">
         {previewSrc && (
           <img
             src={previewSrc}
@@ -50,51 +71,81 @@ export default function QueueCard({
         )}
       </div>
 
-      <div className="p-2.5 flex flex-col gap-2 flex-1">
-        <div className="text-xs font-medium text-txt-dim truncate" title={item.name}>
-          {item.name}
+      <div className="p-2 flex flex-col gap-1.5 flex-1">
+        {/* Editable file name */}
+        <div className="relative group/rename flex items-center">
+          <input
+            type="text"
+            value={draftName}
+            onChange={(e) => setDraftName(e.target.value)}
+            onBlur={commitRename}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter') {
+                e.currentTarget.blur();
+              } else if (e.key === 'Escape') {
+                setDraftName(baseFromProp);
+                e.currentTarget.blur();
+              }
+            }}
+            title="Клікніть, щоб змінити назву файлу"
+            aria-label="Назва файлу"
+            className="w-full h-6 pl-1.5 pr-5 rounded bg-transparent hover:bg-surface-2 focus:bg-surface-2 border border-transparent hover:border-border focus:border-accent text-[11px] font-medium text-txt truncate focus:outline-none transition"
+          />
+          <Pencil
+            size={10}
+            className="pointer-events-none absolute right-1.5 text-txt-faint opacity-0 group-hover/rename:opacity-80 transition"
+          />
         </div>
 
-        <div className="flex items-center gap-1.5 text-[11px] text-txt-faint">
-          <span className={`w-2 h-2 rounded-full shrink-0 ${st.dot}`} />
-          <span className="truncate">{item.errorMsg || st.label}</span>
+        {/* Status */}
+        <div className="flex items-center gap-1.5 px-1 text-[10px] text-txt-faint">
+          <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${st.dot}`} />
+          <span className="truncate" title={item.errorMsg || st.label}>
+            {item.errorMsg || st.label}
+          </span>
         </div>
 
-        <div className="mt-auto pt-1 flex flex-col gap-1.5">
+        {/* Compact Actions */}
+        <div className="mt-auto pt-0.5 flex flex-col gap-1">
           {item.status === 'done' && (
             <button
               onClick={() => onDownload(item)}
-              className="w-full h-7 px-2.5 rounded bg-accent text-[#08090a] font-bold text-xs flex items-center justify-center gap-1.5 hover:brightness-110 transition"
+              className="w-full h-6 px-2 rounded bg-accent text-[#08090a] font-display font-bold text-[11px] flex items-center justify-center gap-1 hover:brightness-110 transition"
+              title="Завантажити PNG"
             >
-              <Download size={13} /> Завантажити PNG
+              <Download size={11} />
+              <span>PNG</span>
             </button>
           )}
 
-          <div className="grid grid-cols-2 gap-1.5">
-            <button
-              onClick={() => onEdit(item)}
-              disabled={item.status === 'processing'}
-              className="h-7 px-2 rounded bg-surface-2 border border-border text-txt-dim text-xs font-medium flex items-center justify-center gap-1 hover:border-accent hover:text-accent disabled:opacity-40 transition"
-            >
-              <Edit3 size={12} /> Редактор
-            </button>
-
+          <div className="grid grid-cols-3 gap-1">
             <button
               onClick={() => onProcess(item.id)}
               disabled={item.status === 'processing'}
-              className="h-7 px-2 rounded bg-surface-2 border border-border text-txt-dim text-xs font-medium flex items-center justify-center gap-1 hover:border-accent hover:text-accent disabled:opacity-40 transition"
+              title={item.status === 'done' ? 'Обробити ще раз' : 'Обробити'}
+              className="h-6 rounded bg-surface-2 border border-border text-txt-dim flex items-center justify-center hover:border-accent hover:text-accent disabled:opacity-40 transition"
             >
-              <Play size={12} /> {item.status === 'done' ? 'Ще раз' : 'Обробити'}
+              {item.status === 'done' ? <RotateCcw size={11} /> : <Play size={11} />}
+            </button>
+
+            <button
+              onClick={() => onEdit(item)}
+              disabled={item.status === 'processing'}
+              title="Відкрити в редакторі"
+              className="h-6 rounded bg-surface-2 border border-border text-txt-dim flex items-center justify-center hover:border-accent hover:text-accent disabled:opacity-40 transition"
+            >
+              <Edit3 size={11} />
+            </button>
+
+            <button
+              onClick={() => onRemove(item.id)}
+              disabled={item.status === 'processing'}
+              title="Видалити"
+              className="h-6 rounded bg-surface-2 border border-error/35 text-error/80 flex items-center justify-center hover:bg-error/10 hover:text-error disabled:opacity-40 transition"
+            >
+              <Trash2 size={11} />
             </button>
           </div>
-
-          <button
-            onClick={() => onRemove(item.id)}
-            disabled={item.status === 'processing'}
-            className="h-7 px-2.5 rounded bg-surface-2 border border-error/40 text-error/80 text-xs flex items-center justify-center gap-1 hover:bg-error/10 hover:text-error disabled:opacity-40 transition w-full"
-          >
-            <Trash2 size={12} /> Видалити
-          </button>
         </div>
       </div>
     </div>

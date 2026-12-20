@@ -72,7 +72,7 @@ export default function InfoTooltip({ text, className = '' }) {
               left: coords.left,
               opacity: coords.ready ? 1 : 0,
             }}
-            className="z-[9999] pointer-events-none max-w-[260px] px-3 py-2 rounded-lg bg-[#14171a] border border-border-hi text-[11px] leading-relaxed text-[#f0f2f4] shadow-2xl transition-opacity duration-100"
+            className="z-[9999] pointer-events-none max-w-[260px] px-3 py-2 rounded-lg bg-[#14171a] border border-border-hi font-sans text-[11px] leading-relaxed text-[#f0f2f4] shadow-2xl transition-opacity duration-100"
           >
             {text}
           </div>,
