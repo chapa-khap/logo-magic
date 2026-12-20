@@ -16,78 +16,85 @@ Sharp, pixel-perfect edges. No white fringe, no aliasing artifacts.
 OUTPUT
 1:1 square PNG, white background, tight crop — logo fills canvas edge to edge.`;
 
-const BASE_APPEARANCE_RULES = `CROP & FRAMING (STRICT)
-Output must be a perfect 1:1 square format.
-HEAD-AND-SHOULDERS PORTRAIT ONLY: Frame strictly from just above the top of the head down to the upper chest / collarbone (clavicle) line.
-The bottom edge of the image MUST cut across the upper chest / shoulders.
-NEVER generate the waist, stomach, hips, lower torso, arms, hands, or sports equipment (balls, rackets, clubs).
-Leave ~4% clean white space above the top of the hair/head. Both shoulders must be visible and centered horizontally.
+const BASE_PHOTO_PRESERVATION_RULES = `CORE MODE: STRICT PHOTOGRAPHIC CUTOUT & RETOUCH (NOT AI RE-GENERATION)
+Treat this strictly as a real raw sports photograph being isolated and framed — NOT a CGI render, illustration, or synthetic portrait.
+The final image must look 100% like an authentic, unretouched DSLR telephoto sports photograph cut out onto a pure white background.
+
+FACE, EXPRESSION & POSE — DO NOT REDRAW OR SYNTHESIZE
+Keep the athlete's exact photographed face, bone structure, eye shape, gaze, natural facial expression, and natural head angle from the source photo.
+Do NOT force a fake passport stare and do NOT rotate or re-sculpt an angled head into a synthetic front-facing CGI face. Only level an extreme camera tilt if necessary while keeping the real facial features untouched.
+
+MICRO-DETAILS & OPTICAL REALISM — PRESERVE MAXIMUM DETAIL
+Preserve every real photographic micro-detail: visible skin pores, fine lines, under-eye texture, moles, freckles, scars, subtle facial asymmetry, natural sweat sheen, individual beard/stubble/eyebrow hairs, hairline, and flyaway hair strands.
+Preserve original directional lighting, natural shadow depth on the face and neck, real eye catchlights, and natural camera sensor grain.
+STRICT ANTI-AI / ANTI-PLASTIC GUARDRAILS: Zero skin smoothing, zero airbrushing, zero beauty filter, zero waxy or plastic skin, zero 3D/video-game look, zero artificial studio rim-lights or HDR glow.
+If the source photo is slightly soft or low-resolution, restore crisp optical focus with subtle natural photographic grain rather than smooth synthetic redrawing. Remove only acute fresh match blood if present.
+
+FULL-WIDTH 1:1 BUST FRAMING (NO EMPTY SHOULDER MARGINS)
+Output a 1:1 square close-up head-and-shoulders bust portrait.
+Leave minimal ~2% white headroom above the top of the hair.
+Crop tightly across the upper chest / deltoids so the athlete's shoulders span wide across the FULL horizontal width of the lower frame (touching or bleeding cleanly through the left and right edges near the bottom), with the chest flush against the bottom edge.
+Do NOT zoom out and do NOT leave wide empty white margins to the left and right of the shoulders. Never show the waist, lower torso, or hands.
 
 BACKGROUND (STRICT)
-Replace the entire background with pure flat white #FFFFFF (RGB 255, 255, 255).
-Zero gradients, zero studio shadows, zero vignette, zero stadium/arena elements.
-
-APPEARANCE — PRESERVE EXACTLY
-Preserve exact facial identity, skin tone, natural skin texture, pores, scars, tattoos, hairstyle, beard, facial hair, and eyebrows.
-Do NOT smooth, airbrush, or beautify healthy skin. Remove only acute fresh match injuries (blood, fresh cuts, swelling).
-Calm, neutral, front-facing (en face) expression looking straight into the camera. If the source photo is angled or in motion, reconstruct the head and shoulders facing straight forward.`;
+Replace the entire background behind the athlete with pure flat white #FFFFFF (RGB 255, 255, 255) — zero gradients, zero drop shadows, zero vignette, zero stadium elements.`;
 
 export const SPORT_PROMPTS = {
   football: {
     label: 'Футбол (Gemini AI)',
-    prompt: `You are a professional sports photographer and image retoucher. Transform the provided football (soccer) player photo into a standardized 1:1 head-and-shoulders profile portrait for a betting platform.
+    prompt: `Professional sports photo retoucher task: isolate and frame this real football (soccer) player photograph into a full-width 1:1 head-and-shoulders bust on pure white #FFFFFF while preserving 100% authentic photographic realism.
 
-${BASE_APPEARANCE_RULES}
+${BASE_PHOTO_PRESERVATION_RULES}
 
-SPORT-SPECIFIC CLOTHING (FOOTBALL)
-Keep the exact team football jersey / training top, collar, team colors, crest, and sponsor logos on the upper chest/shoulders as worn in the source photo. Remove any raised hands, footballs, or nearby players.`
+KIT & DETAILS (FOOTBALL)
+Preserve the exact original football jersey or training top, collar stitching, fabric weave/mesh texture, authentic cloth folds, team colors, embroidered crest, and printed sponsor details exactly as photographed. Only remove intrusive foreground obstructions (a raised hand, ball, microphone, or another player's arm/shoulder).`
   },
   tennis: {
     label: 'Теніс (Gemini AI)',
-    prompt: `You are a professional sports photographer and image retoucher. Transform the provided tennis player photo into a standardized 1:1 head-and-shoulders profile portrait for a betting platform.
+    prompt: `Professional sports photo retoucher task: isolate and frame this real tennis player photograph into a full-width 1:1 head-and-shoulders bust on pure white #FFFFFF while preserving 100% authentic photographic realism.
 
-${BASE_APPEARANCE_RULES}
+${BASE_PHOTO_PRESERVATION_RULES}
 
-SPORT-SPECIFIC CLOTHING (TENNIS)
-Keep the exact tennis polo, shirt, athletic top, cap, visor, or headband as worn in the source photo. Completely remove any tennis racket, ball, towel, or raised arm swinging across the frame.`
+KIT & DETAILS (TENNIS)
+Preserve the exact tennis polo, athletic shirt, cap, visor, or headband, fabric texture, logos, and real hair/sweat details exactly as photographed. Only remove any tennis racket, ball, towel, or raised arm crossing in front of the chest or face.`
   },
   basketball: {
     label: 'Баскетбол (Gemini AI)',
-    prompt: `You are a professional sports photographer and image retoucher. Transform the provided basketball player photo into a standardized 1:1 head-and-shoulders profile portrait for a betting platform.
+    prompt: `Professional sports photo retoucher task: isolate and frame this real basketball player photograph into a full-width 1:1 head-and-shoulders bust on pure white #FFFFFF while preserving 100% authentic photographic realism.
 
-${BASE_APPEARANCE_RULES}
+${BASE_PHOTO_PRESERVATION_RULES}
 
-SPORT-SPECIFIC CLOTHING (BASKETBALL)
-Keep the exact basketball jersey straps, neckline, undershirt, team colors, and headband as worn in the source photo. Completely remove any basketball, raised shooting arms, or other players.`
+KIT & DETAILS (BASKETBALL)
+Preserve the exact basketball jersey straps, ribbed neckline, mesh perforations, undershirt, headband, tattoos, and skin/fabric micro-texture exactly as photographed. Only remove any basketball, raised shooting arm blocking the frame, or nearby players.`
   },
   amfoot: {
     label: 'Американський футбол (Gemini AI)',
-    prompt: `You are a professional sports photographer and image retoucher. Transform the provided American football player photo into a standardized 1:1 head-and-shoulders profile portrait for a betting platform.
+    prompt: `Professional sports photo retoucher task: isolate and frame this real American football player photograph into a full-width 1:1 head-and-shoulders bust on pure white #FFFFFF while preserving 100% authentic photographic realism.
 
-${BASE_APPEARANCE_RULES}
+${BASE_PHOTO_PRESERVATION_RULES}
 
-SPORT-SPECIFIC CLOTHING (AMERICAN FOOTBALL)
-If the player is wearing a jersey/pads without a helmet, keep the jersey collar and shoulder section intact. If wearing a helmet in the photo, remove the helmet/facemask ONLY if the full face is clearly visible; otherwise preserve their authentic official roster look without facemask obstruction. Frame strictly at collarbone/upper-shoulder-pad level.`
+KIT & DETAILS (AMERICAN FOOTBALL)
+Preserve the exact jersey collar, shoulder section, fabric stitching, team numbers/patches, and real facial details verbatim. If the player is photographed without a helmet, keep their exact real face and hair. If wearing a helmet, preserve the authentic photographed helmet/face details without inventing a synthetic face, framing tightly so the wide shoulder pads fill the full lower width edge to edge.`
   },
   combat: {
     label: 'Бокс / MMA (Gemini AI)',
-    prompt: `You are a professional sports photographer and image retoucher. Transform the provided combat athlete photo into a standardized 1:1 head-and-shoulders profile portrait for a combat sports betting platform.
+    prompt: `Professional sports photo retoucher task: isolate and frame this real combat athlete photograph into a full-width 1:1 head-and-shoulders bust on pure white #FFFFFF while preserving 100% authentic photographic realism.
 
-${BASE_APPEARANCE_RULES}
+${BASE_PHOTO_PRESERVATION_RULES}
 
-CLOTHING & EQUIPMENT (BOXING / MMA)
-Male athletes: shirtless bare shoulders/collarbone (remove t-shirts, hoodies, rash guards, robes).
-Female athletes: keep athletic top / sports bra straps exactly as worn.
-Remove ALL fight gear: boxing gloves, MMA gloves, hand wraps, raised fists, mouthguards, headgear, championship belts on shoulders.`
+APPEARANCE & EQUIPMENT (BOXING / MMA)
+Preserve 100% of the fighter's real rugged skin texture, pores, scars, brow ridges, cauliflower ears, tattoos, beard/stubble, and real lighting.
+Remove raised gloves, hand wraps, fists blocking the chest/chin, headgear, mouthguard, or championship belts.
+Male fighters: bare shoulders/collarbone matching their exact real skin tone, tattoos, and photographic grain (if wearing a hoodie/robe/t-shirt, cleanly reveal natural bare upper shoulders). Female fighters: keep athletic top / sports bra straps exactly as photographed.`
   },
   general: {
     label: 'Загальний спорт (Gemini AI)',
-    prompt: `You are a professional sports photographer and image retoucher. Transform the provided athlete photo into a standardized 1:1 head-and-shoulders profile portrait for a sports betting platform.
+    prompt: `Professional sports photo retoucher task: isolate and frame this real athlete photograph into a full-width 1:1 head-and-shoulders bust on pure white #FFFFFF while preserving 100% authentic photographic realism.
 
-${BASE_APPEARANCE_RULES}
+${BASE_PHOTO_PRESERVATION_RULES}
 
-CLOTHING
-Keep all upper-shoulder clothing, jersey collar, team colors, and logos exactly as worn in the original photo.`
+CLOTHING & DETAILS
+Preserve all upper-shoulder clothing, jersey collar, fabric micro-texture, team colors, and logos exactly as worn in the original photograph, removing only distracting foreground obstructions.`
   }
 };
 

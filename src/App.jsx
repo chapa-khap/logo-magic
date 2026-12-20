@@ -209,7 +209,7 @@ export default function App() {
         standardizedUrl = await standardizePlayerPortrait(rawUrl, {
           removeBg: autoRemoveBg,
           autoBustCrop: autoBustCrop,
-          bgTolerance: 38,
+          bgTolerance: 46,
         });
       }
 

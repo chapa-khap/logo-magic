@@ -698,10 +698,11 @@ export default function EditorModal({ item, type, onClose, onSave, notify }) {
     const trimmedURL = await autoTrimDataURL(
       c.toDataURL('image/png'),
       'transparent',
-      type === 'logo'
+      type === 'logo',
+      0
     );
     const img = await loadImage(trimmedURL);
-    const side = Math.max(img.width, img.height);
+    const side = type === 'player' ? 1024 : Math.max(img.width, img.height);
     c.width = side;
     c.height = side;
     oc.width = side;
@@ -709,9 +710,23 @@ export default function EditorModal({ item, type, onClose, onSave, notify }) {
     setCanvasSize({ w: side, h: side });
     const ctx = c.getContext('2d');
     ctx.clearRect(0, 0, side, side);
-    const ox = Math.round((side - img.width) / 2);
-    const oy = type === 'player' ? side - img.height : Math.round((side - img.height) / 2);
-    ctx.drawImage(img, ox, oy);
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = 'high';
+
+    if (type === 'player') {
+      // Full-bleed 1:1 cover so shoulders and bottom fill the frame without empty margins
+      const coverScale = Math.max(side / img.width, side / img.height);
+      const dw = Math.round(img.width * coverScale);
+      const dh = Math.round(img.height * coverScale);
+      const ox = Math.round((side - dw) / 2);
+      const oy = 0;
+      ctx.drawImage(img, ox, oy, dw, dh);
+    } else {
+      const ox = Math.round((side - img.width) / 2);
+      const oy = Math.round((side - img.height) / 2);
+      ctx.drawImage(img, ox, oy);
+    }
+
     fitToScreen(side, side);
     pushHistory();
     notify('Пусті краї щільно підрізано (1:1)', 'ok');
