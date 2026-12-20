@@ -119,6 +119,21 @@ body {
   background: repeating-conic-gradient(#dcdcdc 0% 25%, #f0f0f0 0% 50%) 0 0 / 20px 20px;
 }
 
+/* Dark dimmed pasteboard vs illuminated active canvas/crop area in Editor */
+.editor-stage-bg {
+  background-color: #050608;
+}
+[data-theme="light"] .editor-stage-bg {
+  background-color: #b4bcc6;
+}
+
+.editor-checker-bg {
+  background: repeating-conic-gradient(#353a42 0% 25%, #24282e 0% 50%) 0 0 / 20px 20px;
+}
+[data-theme="light"] .editor-checker-bg {
+  background: repeating-conic-gradient(#dfe3e8 0% 25%, #ffffff 0% 50%) 0 0 / 20px 20px;
+}
+
 input[type="range"] {
   accent-color: var(--accent);
 }
