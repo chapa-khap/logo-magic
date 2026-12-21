@@ -1,282 +1,224 @@
 import React, { useEffect, useRef, useState, useCallback } from 'react';
 import {
+  X,
   Undo2,
   Redo2,
-  Wand2,
-  Crop,
-  Eraser,
-  Sparkles,
-  Pipette,
   RotateCcw,
   Check,
-  X,
+  Eraser,
+  Wand2,
+  Pipette,
+  Scissors,
   ZoomIn,
   ZoomOut,
   Maximize2,
-  UserCheck,
-  Minimize2,
+  Crop,
+  Sparkles,
 } from 'lucide-react';
 import {
+  autoTrimDataURL,
+  smartRemoveBgCanvas,
+  perceptualColorDist,
   loadImage,
-  floodFillRemoveBgCanvas,
-  removeSmallAlphaIslands,
   standardizePortrait,
 } from '../utils/imageProcessing';
-import { fileToDataURL } from '../utils/geminiApi';
-import InfoTooltip from './InfoTooltip';
 
-const ZOOM_STEPS = [0.1, 0.15, 0.2, 0.25, 0.33, 0.5, 0.67, 0.75, 1, 1.25, 1.5, 2, 3, 4, 6, 8];
+const ZOOM_STEPS = [0.15, 0.25, 0.33, 0.5, 0.67, 0.75, 1, 1.25, 1.5, 2, 2.5, 3, 4, 6];
 
-export default function EditorModal({ t, item, type = 'logo', notify, onClose, onSave }) {
-  const stageRef = useRef(null);
+const hexToRgb = (hex) => ({
+  r: parseInt(hex.slice(1, 3), 16) || 0,
+  g: parseInt(hex.slice(3, 5), 16) || 0,
+  b: parseInt(hex.slice(5, 7), 16) || 0,
+});
+
+export default function EditorModal({ t, item, type = 'logo', onClose, onSave }) {
   const canvasRef = useRef(null);
   const overlayRef = useRef(null);
-  const origImgRef = useRef(null);
+  const wrapRef = useRef(null);
 
-  const extMatch = item.name.match(/\.[^.]+$/)?.[0] || '.png';
-  const [editBaseName, setEditBaseName] = useState(item.name.replace(/\.[^.]+$/, ''));
-
-  const [history, setHistory] = useState([]);
-  const [histIdx, setHistIdx] = useState(-1);
+  const [fileName, setFileName] = useState('');
+  const [ext, setExt] = useState('.png');
   const [canvasDims, setCanvasDims] = useState({ w: 0, h: 0 });
+
+  const [scale, setScale] = useState(1);
+  const [offset, setOffset] = useState({ x: 0, y: 0 });
+  const [bgView, setBgView] = useState('checker');
+  const spaceDown = useRef(false);
   const [altHeld, setAltHeld] = useState(false);
 
-  const [zoom, setZoom] = useState(1);
-  const [pan, setPan] = useState({ x: 0, y: 0 });
-  const [bgStyle, setBgStyle] = useState('checker');
+  const historyRef = useRef([]);
+  const [histIdx, setHistIdx] = useState(-1);
 
+  // 'wand' | 'crop' | 'eraser' | 'smart' | null
   const [tool, setTool] = useState(null);
-  const [wandTol, setWandTol] = useState(32);
-  const [wandSmooth, setWandSmooth] = useState(2);
-  const [wandContig, setWandContig] = useState(true);
 
+  // Smart BG & Wand controls
+  const [wandTol, setWandTol] = useState(38);
+  const [edgeGradation, setEdgeGradation] = useState(55);
+  const [cleanLetters, setCleanLetters] = useState(true);
+  const [wandContiguous, setWandContiguous] = useState(true);
+  const [customBgOn, setCustomBgOn] = useState(false);
+  const [bgColor, setBgColor] = useState('#ffffff');
+  const [pickingFor, setPickingFor] = useState(null); // 'bg' | 'smart' | null
+
+  // Brush & Smart Color Eraser
   const [brushSize, setBrushSize] = useState(28);
   const [smartColor, setSmartColor] = useState('#ffffff');
   const [smartTol, setSmartTol] = useState(38);
-
-  const [bgColor, setBgColor] = useState('#ffffff');
-  const [pickingFor, setPickingFor] = useState(null);
-
-  const [cropAspect, setCropAspect] = useState('1:1');
-  const [cropRect, setCropRect] = useState(null);
-
   const [cursorPos, setCursorPos] = useState(null);
-  const isPanning = useRef(false);
-  const spaceDown = useRef(false);
-  const panOrigin = useRef({ mx: 0, my: 0, px: 0, py: 0 });
+  const paintingRef = useRef(false);
+  const lastPtRef = useRef(null);
 
-  const isErasing = useRef(false);
-  const lastErasePt = useRef(null);
-  const cropAction = useRef(null);
-  const wandHoverRaf = useRef(null);
+  const panningRef = useRef(false);
+  const panStartRef = useRef({ x: 0, y: 0, ox: 0, oy: 0 });
+
+  const [cropRect, setCropRect] = useState(null);
+  const [cropAspect, setCropAspect] = useState('free');
+  const cropDragRef = useRef(null);
 
   const clearOverlay = useCallback(() => {
     const ov = overlayRef.current;
-    if (!ov) return;
-    ov.getContext('2d').clearRect(0, 0, ov.width, ov.height);
+    if (ov) ov.getContext('2d').clearRect(0, 0, ov.width, ov.height);
   }, []);
 
-  const syncOverlaySize = useCallback(() => {
+  const fitToScreen = useCallback((w, h) => {
+    const wrap = wrapRef.current;
+    if (!wrap) return;
+    const cw = w || canvasRef.current?.width || 512;
+    const ch = h || canvasRef.current?.height || 512;
+    const s = Math.min(
+      1,
+      Math.max(100, wrap.clientWidth - 56) / cw,
+      Math.max(100, wrap.clientHeight - 56) / ch
+    );
+    setScale(s);
+    setOffset({
+      x: Math.round((wrap.clientWidth - cw * s) / 2),
+      y: Math.round((wrap.clientHeight - ch * s) / 2),
+    });
+  }, []);
+
+  useEffect(() => {
+    if (!item) return;
+    const mExt = item.name.match(/\.[^.]+$/)?.[0] || '.png';
+    setExt(mExt);
+    setFileName(item.name.replace(/\.[^.]+$/, ''));
+
+    const init = async () => {
+      let url = item.result;
+      let revoke = false;
+      if (!url && item.file) {
+        url = URL.createObjectURL(item.file);
+        revoke = true;
+      }
+      if (!url) return;
+      try {
+        const img = await loadImage(url);
+        const c = canvasRef.current;
+        const ov = overlayRef.current;
+        if (!c || !ov) return;
+        c.width = img.width;
+        c.height = img.height;
+        ov.width = img.width;
+        ov.height = img.height;
+        setCanvasDims({ w: c.width, h: c.height });
+
+        const ctx = c.getContext('2d');
+        ctx.clearRect(0, 0, c.width, c.height);
+        ctx.drawImage(img, 0, 0);
+
+        historyRef.current = [
+          {
+            width: c.width,
+            height: c.height,
+            data: ctx.getImageData(0, 0, c.width, c.height),
+          },
+        ];
+        setHistIdx(0);
+        fitToScreen(img.width, img.height);
+      } finally {
+        if (revoke) URL.revokeObjectURL(url);
+      }
+    };
+    init();
+  }, [item, fitToScreen]);
+
+  useEffect(() => {
+    if (tool !== 'wand') clearOverlay();
+  }, [tool, clearOverlay]);
+
+  const pushHistory = useCallback(() => {
     const c = canvasRef.current;
     const ov = overlayRef.current;
-    if (!c || !ov) return;
-    if (ov.width !== c.width || ov.height !== c.height) {
+    if (!c) return;
+    if (ov && (ov.width !== c.width || ov.height !== c.height)) {
       ov.width = c.width;
       ov.height = c.height;
     }
     setCanvasDims({ w: c.width, h: c.height });
-  }, []);
-
-  const fitCanvas = useCallback(() => {
-    const st = stageRef.current;
-    const c = canvasRef.current;
-    if (!st || !c || !c.width) return;
-    const sw = st.clientWidth;
-    const sh = st.clientHeight;
-    const pad = 56;
-    const z = Math.min((sw - pad) / c.width, (sh - pad) / c.height, 2);
-    const clampedZ = Math.max(0.1, z);
-    setZoom(clampedZ);
-    setPan({
-      x: Math.round((sw - c.width * clampedZ) / 2),
-      y: Math.round((sh - c.height * clampedZ) / 2),
-    });
-  }, []);
-
-  const zoomAtPoint = useCallback(
-    (newZ, cx, cy) => {
-      const clamped = Math.max(0.1, Math.min(8, newZ));
-      setPan((prevPan) => {
-        const imgX = (cx - prevPan.x) / zoom;
-        const imgY = (cy - prevPan.y) / zoom;
-        return {
-          x: Math.round(cx - imgX * clamped),
-          y: Math.round(cy - imgY * clamped),
-        };
-      });
-      setZoom(clamped);
-    },
-    [zoom]
-  );
-
-  const stepZoom = useCallback(
-    (dir) => {
-      const st = stageRef.current;
-      if (!st) return;
-      const cx = st.clientWidth / 2;
-      const cy = st.clientHeight / 2;
-      let next = zoom;
-      if (dir > 0) {
-        next = ZOOM_STEPS.find((s) => s > zoom + 0.01) || 8;
-      } else {
-        next = [...ZOOM_STEPS].reverse().find((s) => s < zoom - 0.01) || 0.1;
-      }
-      zoomAtPoint(next, cx, cy);
-    },
-    [zoom, zoomAtPoint]
-  );
-
-  const pushSnapshot = useCallback(() => {
-    const c = canvasRef.current;
-    if (!c || !c.width) return;
-    syncOverlaySize();
-    const ctx = c.getContext('2d');
     const snap = {
-      w: c.width,
-      h: c.height,
-      data: ctx.getImageData(0, 0, c.width, c.height),
+      width: c.width,
+      height: c.height,
+      data: c.getContext('2d').getImageData(0, 0, c.width, c.height),
     };
-    setHistory((prev) => {
-      const sliced = prev.slice(0, histIdx + 1);
-      const next = [...sliced, snap].slice(-35);
-      setHistIdx(next.length - 1);
-      return next;
+    setHistIdx((idx) => {
+      const next = historyRef.current.slice(0, idx + 1);
+      next.push(snap);
+      if (next.length > 35) next.shift();
+      historyRef.current = next;
+      return next.length - 1;
     });
-  }, [histIdx, syncOverlaySize]);
+  }, []);
 
-  const restoreSnapshot = useCallback(
-    (snap) => {
+  const restoreHistory = useCallback(
+    (idx) => {
+      const snap = historyRef.current[idx];
       const c = canvasRef.current;
-      if (!c || !snap) return;
-      const sizeChanged = c.width !== snap.w || c.height !== snap.h;
-      c.width = snap.w;
-      c.height = snap.h;
-      syncOverlaySize();
-      clearOverlay();
+      const ov = overlayRef.current;
+      if (!snap || !c || !ov) return;
+      const resized = c.width !== snap.width || c.height !== snap.height;
+      c.width = snap.width;
+      c.height = snap.height;
+      ov.width = snap.width;
+      ov.height = snap.height;
+      setCanvasDims({ w: snap.width, h: snap.height });
       c.getContext('2d').putImageData(snap.data, 0, 0);
-      if (sizeChanged) requestAnimationFrame(fitCanvas);
+      ov.getContext('2d').clearRect(0, 0, ov.width, ov.height);
+      setHistIdx(idx);
+      if (resized) fitToScreen(snap.width, snap.height);
     },
-    [fitCanvas, syncOverlaySize, clearOverlay]
+    [fitToScreen]
   );
 
-  const undo = useCallback(() => {
-    if (histIdx <= 0) {
-      notify(t.toastNothingUndo);
-      return;
-    }
-    const nextIdx = histIdx - 1;
-    setHistIdx(nextIdx);
-    restoreSnapshot(history[nextIdx]);
-    setCropRect(null);
-  }, [histIdx, history, restoreSnapshot, notify, t]);
-
-  const redo = useCallback(() => {
-    if (histIdx >= history.length - 1) return;
-    const nextIdx = histIdx + 1;
-    setHistIdx(nextIdx);
-    restoreSnapshot(history[nextIdx]);
-    setCropRect(null);
-  }, [histIdx, history, restoreSnapshot]);
-
-  useEffect(() => {
-    let mounted = true;
-    (async () => {
-      const src = item.result || (await fileToDataURL(item.file));
-      const img = await loadImage(src);
-      if (!mounted) return;
-      origImgRef.current = img;
-
-      const c = canvasRef.current;
-      c.width = img.naturalWidth || img.width;
-      c.height = img.naturalHeight || img.height;
-      syncOverlaySize();
-      const ctx = c.getContext('2d');
-      ctx.drawImage(img, 0, 0);
-
-      const d = ctx.getImageData(0, 0, 1, 1).data;
-      if (d[3] > 200) {
-        const hex =
-          '#' +
-          [d[0], d[1], d[2]]
-            .map((v) => v.toString(16).padStart(2, '0'))
-            .join('');
-        setBgColor(hex);
-        setSmartColor(hex);
-      }
-
-      const initialSnap = {
-        w: c.width,
-        h: c.height,
-        data: ctx.getImageData(0, 0, c.width, c.height),
-      };
-      setHistory([initialSnap]);
-      setHistIdx(0);
-      requestAnimationFrame(fitCanvas);
-    })();
-    return () => {
-      mounted = false;
-    };
-  }, [item, fitCanvas, syncOverlaySize]);
-
-  useEffect(() => {
-    clearOverlay();
-    if (tool === 'crop') {
-      const c = canvasRef.current;
-      if (!c) return;
-      let cw = c.width;
-      let ch = c.height;
-      if (cropAspect !== 'free') {
-        const [aw, ah] = cropAspect.split(':').map(Number);
-        const ratio = aw / ah;
-        if (cw / ch > ratio) cw = ch * ratio;
-        else ch = cw / ratio;
-      }
-      setCropRect({
-        x: Math.round((c.width - cw) / 2),
-        y: Math.round((c.height - ch) / 2),
-        w: Math.round(cw),
-        h: Math.round(ch),
-      });
-    } else {
+  const handleUndo = useCallback(() => {
+    if (histIdx > 0) {
       setCropRect(null);
+      restoreHistory(histIdx - 1);
     }
-  }, [tool, cropAspect, clearOverlay]);
+  }, [histIdx, restoreHistory]);
+
+  const handleRedo = useCallback(() => {
+    if (histIdx < historyRef.current.length - 1) {
+      setCropRect(null);
+      restoreHistory(histIdx + 1);
+    }
+  }, [histIdx, restoreHistory]);
 
   const applyCrop = useCallback(() => {
     const c = canvasRef.current;
-    if (!c || !cropRect || cropRect.w < 8 || cropRect.h < 8) return;
-    const rx = Math.max(0, Math.round(cropRect.x));
-    const ry = Math.max(0, Math.round(cropRect.y));
-    const rw = Math.min(c.width - rx, Math.round(cropRect.w));
-    const rh = Math.min(c.height - ry, Math.round(cropRect.h));
-    if (rw < 4 || rh < 4) return;
-
+    if (!c || !cropRect) return;
     const tmp = document.createElement('canvas');
-    tmp.width = rw;
-    tmp.height = rh;
-    tmp.getContext('2d').drawImage(c, rx, ry, rw, rh, 0, 0, rw, rh);
-
-    c.width = rw;
-    c.height = rh;
-    syncOverlaySize();
+    tmp.width = Math.max(1, Math.round(cropRect.w));
+    tmp.height = Math.max(1, Math.round(cropRect.h));
+    tmp.getContext('2d').drawImage(c, Math.round(-cropRect.x), Math.round(-cropRect.y));
+    c.width = tmp.width;
+    c.height = tmp.height;
     c.getContext('2d').drawImage(tmp, 0, 0);
-
     setCropRect(null);
     setTool(null);
-    pushSnapshot();
-    requestAnimationFrame(fitCanvas);
-    notify(t.toastCropApplied, 'ok');
-  }, [cropRect, pushSnapshot, fitCanvas, notify, syncOverlaySize, t]);
+    fitToScreen(c.width, c.height);
+    pushHistory();
+  }, [cropRect, fitToScreen, pushHistory]);
 
   useEffect(() => {
     const onKeyDown = (e) => {
@@ -287,27 +229,29 @@ export default function EditorModal({ t, item, type = 'logo', notify, onClose, o
       if (e.code === 'Space') {
         e.preventDefault();
         spaceDown.current = true;
-      }
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') {
+      } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') {
         e.preventDefault();
-        if (e.shiftKey) redo();
-        else undo();
+        if (e.shiftKey) handleRedo();
+        else handleUndo();
       } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'y') {
         e.preventDefault();
-        redo();
+        handleRedo();
       } else if (e.key === '[') {
         setBrushSize((s) => Math.max(2, s - 4));
       } else if (e.key === ']') {
         setBrushSize((s) => Math.min(180, s + 4));
-      } else if (e.key === 'Enter' && tool === 'crop' && cropRect) {
+      } else if (e.key === 'Enter' && cropRect) {
         e.preventDefault();
         applyCrop();
       } else if (e.key === 'Escape') {
-        if (pickingFor) setPickingFor(null);
-        else if (tool) {
+        if (cropRect) {
+          setCropRect(null);
           setTool(null);
-          clearOverlay();
-        } else onClose();
+        } else if (pickingFor) {
+          setPickingFor(null);
+        } else {
+          onClose();
+        }
       }
     };
     const onKeyUp = (e) => {
@@ -320,176 +264,170 @@ export default function EditorModal({ t, item, type = 'logo', notify, onClose, o
       window.removeEventListener('keydown', onKeyDown);
       window.removeEventListener('keyup', onKeyUp);
     };
-  }, [undo, redo, tool, cropRect, pickingFor, onClose, applyCrop, clearOverlay]);
+  }, [handleUndo, handleRedo, cropRect, pickingFor, applyCrop, onClose]);
+
+  const zoomAt = (newScale, px, py) => {
+    const wrap = wrapRef.current;
+    if (!wrap) return;
+    const clamped = Math.max(0.1, Math.min(8, newScale));
+    const cx = px !== undefined ? px : wrap.clientWidth / 2;
+    const cy = py !== undefined ? py : wrap.clientHeight / 2;
+    const ratio = clamped / scale;
+    setOffset((prev) => ({
+      x: cx - (cx - prev.x) * ratio,
+      y: cy - (cy - prev.y) * ratio,
+    }));
+    setScale(clamped);
+  };
 
   useEffect(() => {
-    const st = stageRef.current;
-    if (!st) return undefined;
+    const wrap = wrapRef.current;
+    if (!wrap) return;
     const onWheel = (e) => {
       e.preventDefault();
-      const rect = st.getBoundingClientRect();
-      const cx = e.clientX - rect.left;
-      const cy = e.clientY - rect.top;
-      const factor = e.deltaY < 0 ? 1.13 : 1 / 1.13;
-      zoomAtPoint(zoom * factor, cx, cy);
+      const r = wrap.getBoundingClientRect();
+      zoomAt(scale * (e.deltaY < 0 ? 1.14 : 0.88), e.clientX - r.left, e.clientY - r.top);
     };
-    st.addEventListener('wheel', onWheel, { passive: false });
-    return () => st.removeEventListener('wheel', onWheel);
-  }, [zoom, zoomAtPoint]);
+    wrap.addEventListener('wheel', onWheel, { passive: false });
+    return () => wrap.removeEventListener('wheel', onWheel);
+  });
 
-  const clientToCanvas = (clientX, clientY) => {
-    const st = stageRef.current;
-    const rect = st.getBoundingClientRect();
+  const screenToCanvas = (clientX, clientY) => {
+    const r = wrapRef.current.getBoundingClientRect();
     return {
-      x: (clientX - rect.left - pan.x) / zoom,
-      y: (clientY - rect.top - pan.y) / zoom,
+      x: (clientX - r.left - offset.x) / scale,
+      y: (clientY - r.top - offset.y) / scale,
     };
   };
 
-  const computeWandMask = (sx, sy) => {
+  const sampleHex = (cx, cy) => {
     const c = canvasRef.current;
+    const ix = Math.floor(cx);
+    const iy = Math.floor(cy);
+    if (!c || ix < 0 || iy < 0 || ix >= c.width || iy >= c.height) return null;
+    const p = c.getContext('2d').getImageData(ix, iy, 1, 1).data;
+    if (p[3] === 0) return null;
+    return '#' + [p[0], p[1], p[2]].map((v) => v.toString(16).padStart(2, '0')).join('');
+  };
+
+  const computeWandMask = (cx, cy) => {
+    const c = canvasRef.current;
+    const ix = Math.floor(cx);
+    const iy = Math.floor(cy);
+    if (!c || ix < 0 || iy < 0 || ix >= c.width || iy >= c.height) return null;
     const w = c.width;
     const h = c.height;
-    if (sx < 0 || sy < 0 || sx >= w || sy >= h) return null;
     const d = c.getContext('2d').getImageData(0, 0, w, h).data;
-    const si = (sy * w + sx) * 4;
-    if (d[si + 3] < 10) return null;
+    const si = (iy * w + ix) * 4;
+    if (d[si + 3] === 0) return null;
 
-    const sr = d[si];
-    const sg = d[si + 1];
-    const sb = d[si + 2];
-    const tolSq = wandTol * wandTol * 3;
-    const match = (i4) => {
-      if (d[i4 + 3] === 0) return false;
-      const dr = d[i4] - sr;
-      const dg = d[i4 + 1] - sg;
-      const db = d[i4 + 2] - sb;
-      return dr * dr + dg * dg + db * db <= tolSq;
-    };
+    const sr = d[si], sg = d[si + 1], sb = d[si + 2];
+    const matches = (i4) =>
+      d[i4 + 3] > 0 && perceptualColorDist(d[i4], d[i4 + 1], d[i4 + 2], sr, sg, sb) <= wandTol;
 
     const mask = new Uint8Array(w * h);
-    if (wandContig) {
+    if (wandContiguous) {
       const q = new Int32Array(w * h);
-      let head = 0;
-      let tail = 0;
-      const start = sy * w + sx;
+      let head = 0, tail = 0;
+      const start = iy * w + ix;
       mask[start] = 1;
       q[tail++] = start;
       while (head < tail) {
         const cur = q[head++];
-        const cx = cur % w;
+        const x0 = cur % w;
         const nbs = [cur - 1, cur + 1, cur - w, cur + w];
         for (let k = 0; k < 4; k++) {
           const n = nbs[k];
-          if (n < 0 || n >= w * h) continue;
-          if (Math.abs((n % w) - cx) > 1) continue;
-          if (!mask[n] && match(n * 4)) {
+          if (n >= 0 && n < w * h && Math.abs((n % w) - x0) <= 1 && !mask[n] && matches(n * 4)) {
             mask[n] = 1;
             q[tail++] = n;
           }
         }
       }
     } else {
-      for (let i = 0; i < w * h; i++) {
-        if (match(i * 4)) mask[i] = 1;
-      }
+      for (let i = 0; i < w * h; i++) if (matches(i * 4)) mask[i] = 1;
     }
-    return mask;
+    return { mask, sr, sg, sb };
   };
 
-  const renderWandPreview = (sx, sy) => {
+  const renderWandPreview = (cx, cy) => {
     const ov = overlayRef.current;
     if (!ov) return;
-    const ctx = ov.getContext('2d');
-    const w = ov.width;
-    const h = ov.height;
-    ctx.clearRect(0, 0, w, h);
-    const mask = computeWandMask(sx, sy);
-    if (!mask) return;
-
-    const imgData = ctx.createImageData(w, h);
+    const octx = ov.getContext('2d');
+    const res = computeWandMask(cx, cy);
+    if (!res) {
+      octx.clearRect(0, 0, ov.width, ov.height);
+      return;
+    }
+    const { mask } = res;
+    const imgData = octx.createImageData(ov.width, ov.height);
     const od = imgData.data;
-    for (let i = 0; i < w * h; i++) {
-      if (!mask[i]) continue;
-      const x = i % w;
-      const y = (i / w) | 0;
-      const isBorder =
-        x === 0 ||
-        x === w - 1 ||
-        y === 0 ||
-        y === h - 1 ||
-        !mask[i - 1] ||
-        !mask[i + 1] ||
-        !mask[i - w] ||
-        !mask[i + w];
-
-      const p = i * 4;
-      if (isBorder) {
-        od[p] = 255;
-        od[p + 1] = 255;
-        od[p + 2] = 255;
-        od[p + 3] = 235;
-      } else {
-        od[p] = 220;
-        od[p + 1] = 38;
-        od[p + 2] = 38;
-        od[p + 3] = 95;
+    for (let i = 0; i < mask.length; i++) {
+      if (mask[i]) {
+        const i4 = i * 4;
+        od[i4] = 220;
+        od[i4 + 1] = 38;
+        od[i4 + 2] = 38;
+        od[i4 + 3] = 105;
       }
     }
-    ctx.putImageData(imgData, 0, 0);
+    octx.putImageData(imgData, 0, 0);
   };
 
-  const runMagicWand = (sx, sy) => {
+  const applyWandAt = (cx, cy) => {
     const c = canvasRef.current;
+    const res = computeWandMask(cx, cy);
+    if (!c || !res) return;
+    const { mask, sr, sg, sb } = res;
     const w = c.width;
     const h = c.height;
-    const mask = computeWandMask(sx, sy);
-    if (!mask) return;
-
     const ctx = c.getContext('2d');
     const imgData = ctx.getImageData(0, 0, w, h);
     const d = imgData.data;
 
-    if (wandSmooth > 0) {
-      const r = wandSmooth;
+    for (let i = 0; i < w * h; i++) {
+      if (mask[i]) d[i * 4 + 3] = 0;
+    }
+
+    if (edgeGradation > 0) {
+      const tOut = wandTol + 4 + edgeGradation * 0.6;
+      const defringe = Math.min(1, edgeGradation / 45);
       for (let y = 0; y < h; y++) {
         for (let x = 0; x < w; x++) {
-          let sum = 0;
-          let cnt = 0;
-          for (let dy = -r; dy <= r; dy++) {
-            const ny = y + dy;
-            if (ny < 0 || ny >= h) continue;
-            for (let dx = -r; dx <= r; dx++) {
-              const nx = x + dx;
-              if (nx >= 0 && nx < w) {
-                sum += mask[ny * w + nx];
-                cnt++;
-              }
+          const idx = y * w + x;
+          if (mask[idx] || d[idx * 4 + 3] === 0) continue;
+          const near =
+            (x > 0 && mask[idx - 1]) ||
+            (x < w - 1 && mask[idx + 1]) ||
+            (y > 0 && mask[idx - w]) ||
+            (y < h - 1 && mask[idx + w]);
+          if (!near) continue;
+          const i4 = idx * 4;
+          const dist = perceptualColorDist(d[i4], d[i4 + 1], d[i4 + 2], sr, sg, sb);
+          if (dist < tOut) {
+            const f = Math.max(0, Math.min(1, (dist - wandTol * 0.7) / Math.max(1, tOut - wandTol * 0.7)));
+            const af = f * f * (3 - 2 * f);
+            d[i4 + 3] = Math.round(d[i4 + 3] * af);
+            if (af > 0.06 && af < 0.96 && defringe > 0) {
+              const inv = 1 - af;
+              d[i4] = Math.round(d[i4] * (1 - defringe) + Math.max(0, Math.min(255, (d[i4] - inv * sr) / af)) * defringe);
+              d[i4 + 1] = Math.round(d[i4 + 1] * (1 - defringe) + Math.max(0, Math.min(255, (d[i4 + 1] - inv * sg) / af)) * defringe);
+              d[i4 + 2] = Math.round(d[i4 + 2] * (1 - defringe) + Math.max(0, Math.min(255, (d[i4 + 2] - inv * sb) / af)) * defringe);
             }
           }
-          const ratio = sum / cnt;
-          if (ratio > 0.04) {
-            const idx = (y * w + x) * 4 + 3;
-            d[idx] = Math.round(d[idx] * (1 - ratio));
-          }
         }
-      }
-    } else {
-      for (let i = 0; i < w * h; i++) {
-        if (mask[i]) d[i * 4 + 3] = 0;
       }
     }
 
     ctx.putImageData(imgData, 0, 0);
-    removeSmallAlphaIslands(c, 0.0015);
     clearOverlay();
-    pushSnapshot();
+    pushHistory();
   };
 
-  const eraseSegment = (p1, p2) => {
+  const paintStroke = (p1, p2) => {
     const c = canvasRef.current;
+    if (!c) return;
     const ctx = c.getContext('2d');
-    const rad = brushSize / 2;
 
     if (tool === 'eraser') {
       ctx.save();
@@ -505,583 +443,395 @@ export default function EditorModal({ t, item, type = 'logo', notify, onClose, o
       return;
     }
 
-    if (tool === 'smart') {
-      const tr = parseInt(smartColor.slice(1, 3), 16);
-      const tg = parseInt(smartColor.slice(3, 5), 16);
-      const tb = parseInt(smartColor.slice(5, 7), 16);
-      const distLen = Math.hypot(p2.x - p1.x, p2.y - p1.y);
-      const steps = Math.max(1, Math.ceil(distLen / Math.max(1.5, rad * 0.3)));
+    const r = brushSize / 2;
+    const { r: tr, g: tg, b: tb } = hexToRgb(smartColor);
+    const minX = Math.max(0, Math.floor(Math.min(p1.x, p2.x) - r - 2));
+    const minY = Math.max(0, Math.floor(Math.min(p1.y, p2.y) - r - 2));
+    const maxX = Math.min(c.width, Math.ceil(Math.max(p1.x, p2.x) + r + 2));
+    const maxY = Math.min(c.height, Math.ceil(Math.max(p1.y, p2.y) + r + 2));
+    const bw = maxX - minX;
+    const bh = maxY - minY;
+    if (bw <= 0 || bh <= 0) return;
 
-      const minX = Math.max(0, Math.floor(Math.min(p1.x, p2.x) - rad - 2));
-      const minY = Math.max(0, Math.floor(Math.min(p1.y, p2.y) - rad - 2));
-      const maxX = Math.min(c.width - 1, Math.ceil(Math.max(p1.x, p2.x) + rad + 2));
-      const maxY = Math.min(c.height - 1, Math.ceil(Math.max(p1.y, p2.y) + rad + 2));
-      const bw = maxX - minX + 1;
-      const bh = maxY - minY + 1;
-      if (bw <= 0 || bh <= 0) return;
+    const imgData = ctx.getImageData(minX, minY, bw, bh);
+    const d = imgData.data;
+    const steps = Math.max(1, Math.ceil(Math.hypot(p2.x - p1.x, p2.y - p1.y) / Math.max(1, r * 0.3)));
+    const rSq = r * r;
 
-      const imgData = ctx.getImageData(minX, minY, bw, bh);
-      const d = imgData.data;
-
-      for (let s = 0; s <= steps; s++) {
-        const tVal = s / steps;
-        const cx = p1.x + (p2.x - p1.x) * tVal;
-        const cy = p1.y + (p2.y - p1.y) * tVal;
-
-        const y0 = Math.max(minY, Math.floor(cy - rad));
-        const y1 = Math.min(maxY, Math.ceil(cy + rad));
-        const x0 = Math.max(minX, Math.floor(cx - rad));
-        const x1 = Math.min(maxX, Math.ceil(cx + rad));
-
-        for (let py = y0; py <= y1; py++) {
-          for (let px = x0; px <= x1; px++) {
-            const spatialDist = Math.hypot(px - cx, py - cy);
-            if (spatialDist > rad) continue;
-
-            const idx = ((py - minY) * bw + (px - minX)) * 4;
-            if (d[idx + 3] === 0) continue;
-
-            const colorDist = Math.sqrt(
-              (d[idx] - tr) ** 2 + (d[idx + 1] - tg) ** 2 + (d[idx + 2] - tb) ** 2
-            );
-            if (colorDist <= smartTol) {
-              const colorStrength =
-                colorDist < smartTol * 0.65
-                  ? 1
-                  : 1 - (colorDist - smartTol * 0.65) / (smartTol * 0.35);
-              const radialStrength =
-                spatialDist < rad * 0.65
-                  ? 1
-                  : 1 - (spatialDist - rad * 0.65) / (rad * 0.35);
-              const eraseFactor = Math.min(1, colorStrength * radialStrength);
-              d[idx + 3] = Math.round(d[idx + 3] * (1 - eraseFactor));
-            }
+    for (let s = 0; s <= steps; s++) {
+      const k = s / steps;
+      const cx = p1.x + (p2.x - p1.x) * k;
+      const cy = p1.y + (p2.y - p1.y) * k;
+      for (let py = Math.max(minY, Math.floor(cy - r)); py <= Math.min(maxY - 1, Math.ceil(cy + r)); py++) {
+        for (let px = Math.max(minX, Math.floor(cx - r)); px <= Math.min(maxX - 1, Math.ceil(cx + r)); px++) {
+          const dSq = (px - cx) ** 2 + (py - cy) ** 2;
+          if (dSq > rSq) continue;
+          const i4 = ((py - minY) * bw + (px - minX)) * 4;
+          if (d[i4 + 3] === 0) continue;
+          const cDist = perceptualColorDist(d[i4], d[i4 + 1], d[i4 + 2], tr, tg, tb);
+          if (cDist <= smartTol * 1.2) {
+            const cf = cDist <= smartTol * 0.75 ? 1 : 1 - (cDist - smartTol * 0.75) / (smartTol * 0.45);
+            d[i4 + 3] = Math.round(d[i4 + 3] * (1 - Math.max(0, Math.min(1, cf))));
           }
         }
       }
-      ctx.putImageData(imgData, minX, minY);
     }
+    ctx.putImageData(imgData, minX, minY);
   };
 
-  const samplePixelHex = (pt) => {
+  const handleSmartRemoveBg = () => {
     const c = canvasRef.current;
-    const ix = Math.floor(pt.x);
-    const iy = Math.floor(pt.y);
-    if (ix < 0 || iy < 0 || ix >= c.width || iy >= c.height) return null;
-    const p = c.getContext('2d').getImageData(ix, iy, 1, 1).data;
-    if (p[3] < 10) return null;
-    return (
-      '#' +
-      [p[0], p[1], p[2]]
-        .map((v) => v.toString(16).padStart(2, '0'))
-        .join('')
-    );
-  };
-
-  const handleStageMouseDown = (e) => {
-    if (e.button === 1 || spaceDown.current || (!tool && !pickingFor)) {
-      isPanning.current = true;
-      panOrigin.current = { mx: e.clientX, my: e.clientY, px: pan.x, py: pan.y };
-      return;
-    }
-
-    const pt = clientToCanvas(e.clientX, e.clientY);
-
-    if (pickingFor || (e.altKey && (tool === 'smart' || tool === 'eraser'))) {
-      const hex = samplePixelHex(pt);
-      if (hex) {
-        if (pickingFor === 'bg') setBgColor(hex);
-        else {
-          setSmartColor(hex);
-          if (tool === 'eraser') setTool('smart');
-        }
-        notify(t.toastColorPicked(hex), 'ok');
-      } else {
-        notify(t.toastPickOpaque, 'err');
-      }
-      setPickingFor(null);
-      return;
-    }
-
-    if (tool === 'wand') {
-      runMagicWand(Math.floor(pt.x), Math.floor(pt.y));
-      return;
-    }
-
-    if (tool === 'eraser' || tool === 'smart') {
-      isErasing.current = true;
-      lastErasePt.current = pt;
-      eraseSegment(pt, pt);
-    }
-  };
-
-  const handleStageMouseMove = (e) => {
-    const st = stageRef.current;
-    if (!st) return;
-    const rect = st.getBoundingClientRect();
-    setCursorPos({ x: e.clientX - rect.left, y: e.clientY - rect.top });
-
-    if (isPanning.current) {
-      setPan({
-        x: panOrigin.current.px + (e.clientX - panOrigin.current.mx),
-        y: panOrigin.current.py + (e.clientY - panOrigin.current.my),
-      });
-      return;
-    }
-
-    if (isErasing.current && lastErasePt.current) {
-      const pt = clientToCanvas(e.clientX, e.clientY);
-      eraseSegment(lastErasePt.current, pt);
-      lastErasePt.current = pt;
-      return;
-    }
-
-    if (tool === 'wand' && !pickingFor) {
-      const pt = clientToCanvas(e.clientX, e.clientY);
-      if (wandHoverRaf.current) cancelAnimationFrame(wandHoverRaf.current);
-      wandHoverRaf.current = requestAnimationFrame(() => {
-        renderWandPreview(Math.floor(pt.x), Math.floor(pt.y));
-      });
-      return;
-    }
-
-    if (cropAction.current && cropRect) {
-      const c = canvasRef.current;
-      const act = cropAction.current;
-      const dx = (e.clientX - act.startMx) / zoom;
-      const dy = (e.clientY - act.startMy) / zoom;
-      const s = act.startRect;
-
-      if (act.type === 'move') {
-        const nx = Math.max(0, Math.min(c.width - s.w, s.x + dx));
-        const ny = Math.max(0, Math.min(c.height - s.h, s.y + dy));
-        setCropRect({ ...s, x: nx, y: ny });
-      } else {
-        const dir = act.type;
-        let ratio = null;
-        if (cropAspect !== 'free') {
-          const [aw, ah] = cropAspect.split(':').map(Number);
-          ratio = aw / ah;
-        } else if (e.shiftKey) {
-          ratio = 1;
-        }
-
-        if (e.altKey) {
-          const cx = s.x + s.w / 2;
-          const cy = s.y + s.h / 2;
-          let nw = s.w;
-          let nh = s.h;
-          if (dir.includes('e')) nw = s.w + dx * 2;
-          if (dir.includes('w')) nw = s.w - dx * 2;
-          if (dir.includes('s')) nh = s.h + dy * 2;
-          if (dir.includes('n')) nh = s.h - dy * 2;
-
-          nw = Math.max(24, nw);
-          nh = Math.max(24, nh);
-
-          if (ratio) {
-            if (dir === 'n' || dir === 's') nw = nh * ratio;
-            else nh = nw / ratio;
-          }
-
-          const maxHalfW = Math.min(cx, c.width - cx);
-          const maxHalfH = Math.min(cy, c.height - cy);
-          if (nw / 2 > maxHalfW) {
-            nw = maxHalfW * 2;
-            if (ratio) nh = nw / ratio;
-          }
-          if (nh / 2 > maxHalfH) {
-            nh = maxHalfH * 2;
-            if (ratio) nw = nh * ratio;
-          }
-          setCropRect({
-            x: cx - nw / 2,
-            y: cy - nh / 2,
-            w: Math.max(20, nw),
-            h: Math.max(20, nh),
-          });
-        } else {
-          let left = s.x;
-          let top = s.y;
-          let right = s.x + s.w;
-          let bottom = s.y + s.h;
-
-          if (dir.includes('e')) right = Math.min(c.width, Math.max(left + 24, right + dx));
-          if (dir.includes('w')) left = Math.max(0, Math.min(right - 24, left + dx));
-          if (dir.includes('s')) bottom = Math.min(c.height, Math.max(top + 24, bottom + dy));
-          if (dir.includes('n')) top = Math.max(0, Math.min(bottom - 24, top + dy));
-
-          let nw = right - left;
-          let nh = bottom - top;
-
-          if (ratio) {
-            if (dir === 'n' || dir === 's') {
-              nw = nh * ratio;
-              const cx = (left + right) / 2;
-              left = cx - nw / 2;
-              right = cx + nw / 2;
-            } else {
-              nh = nw / ratio;
-              if (dir.includes('n')) top = bottom - nh;
-              else bottom = top + nh;
-            }
-
-            if (left < 0) {
-              left = 0;
-              nw = right - left;
-              nh = nw / ratio;
-            }
-            if (right > c.width) {
-              right = c.width;
-              nw = right - left;
-              nh = nw / ratio;
-            }
-            if (top < 0) {
-              top = 0;
-              nh = bottom - top;
-              nw = nh * ratio;
-            }
-            if (bottom > c.height) {
-              bottom = c.height;
-              nh = bottom - top;
-              nw = nh * ratio;
-            }
-
-            if (dir.includes('w')) left = right - nw;
-            else if (dir.includes('e')) right = left + nw;
-            if (dir.includes('n')) top = bottom - nh;
-            else bottom = top + nh;
-          }
-
-          setCropRect({
-            x: left,
-            y: top,
-            w: Math.max(20, right - left),
-            h: Math.max(20, bottom - top),
-          });
-        }
-      }
-    }
-  };
-
-  const handleStageMouseUp = () => {
-    isPanning.current = false;
-    cropAction.current = null;
-    if (isErasing.current) {
-      isErasing.current = false;
-      lastErasePt.current = null;
-      pushSnapshot();
-    }
-  };
-
-  const handleAutoBustAlign = async () => {
-    const c = canvasRef.current;
-    const alignedUrl = await standardizePortrait(c.toDataURL('image/png'), {
-      removeBg: false,
-      autoBustCrop: true,
+    if (!c) return;
+    setCropRect(null);
+    smartRemoveBgCanvas(c, {
+      tolerance: wandTol,
+      edgeGradation,
+      cleanLetterHoles: type === 'logo' ? cleanLetters : false,
+      targetHex: customBgOn ? bgColor : null,
     });
-    const img = await loadImage(alignedUrl);
-    c.width = img.width;
-    c.height = img.height;
-    syncOverlaySize();
-    c.getContext('2d').drawImage(img, 0, 0);
-    pushSnapshot();
-    requestAnimationFrame(fitCanvas);
-    notify(t.toastAlignedChest, 'ok');
+    pushHistory();
   };
 
-  const handleTightSquareTrim = () => {
+  const handleTightTrim = async () => {
     const c = canvasRef.current;
-    removeSmallAlphaIslands(c, 0.0015);
-    const w = c.width;
-    const h = c.height;
-    const d = c.getContext('2d').getImageData(0, 0, w, h).data;
-    const hasAlpha = d[3] < 40 || d[(w - 1) * 4 + 3] < 40;
-
-    let minX = w;
-    let maxX = -1;
-    let minY = h;
-    let maxY = -1;
-    for (let y = 0; y < h; y++) {
-      let rowHits = 0;
-      let rMin = w;
-      let rMax = -1;
-      for (let x = 0; x < w; x++) {
-        const i = (y * w + x) * 4;
-        const fg = hasAlpha
-          ? d[i + 3] > 32
-          : !(d[i] > 243 && d[i + 1] > 243 && d[i + 2] > 243) && d[i + 3] > 32;
-        if (fg) {
-          rowHits++;
-          if (x < rMin) rMin = x;
-          if (x > rMax) rMax = x;
-        }
-      }
-      if (rowHits >= 2) {
-        if (y < minY) minY = y;
-        if (y > maxY) maxY = y;
-        if (rMin < minX) minX = rMin;
-        if (rMax > maxX) maxX = rMax;
-      }
-    }
-
-    if (maxX <= minX || maxY <= minY) return;
-    const bw = maxX - minX + 1;
-    const bh = maxY - minY + 1;
+    if (!c) return;
+    setCropRect(null);
+    const trimmed = await autoTrimDataURL(c.toDataURL('image/png'), 'transparent', type === 'logo');
+    const img = await loadImage(trimmed);
     const pad = type === 'portrait' ? 6 : 12;
-    const side = Math.max(bw, bh) + pad;
-
-    const tmp = document.createElement('canvas');
-    tmp.width = side;
-    tmp.height = side;
-    const dx = Math.round((side - bw) / 2);
-    const dy = type === 'portrait' ? side - bh : Math.round((side - bh) / 2);
-    tmp.getContext('2d').drawImage(c, minX, minY, bw, bh, dx, dy, bw, bh);
-
+    const side = Math.max(img.width, img.height) + pad;
     c.width = side;
     c.height = side;
-    syncOverlaySize();
-    c.getContext('2d').drawImage(tmp, 0, 0);
-    pushSnapshot();
-    requestAnimationFrame(fitCanvas);
-    notify(t.toastTrimmed, 'ok');
+    const ctx = c.getContext('2d');
+    ctx.clearRect(0, 0, side, side);
+    const dx = Math.round((side - img.width) / 2);
+    const dy = type === 'portrait' ? side - img.height : Math.round((side - img.height) / 2);
+    ctx.drawImage(img, dx, dy);
+    fitToScreen(side, side);
+    pushHistory();
   };
 
-  const handleAutoBgRemove = () => {
+  const handleComboBgAndTrim = async () => {
     const c = canvasRef.current;
-    floodFillRemoveBgCanvas(c, {
-      tolerance: wandTol,
-      smooth: wandSmooth,
-      targetHex: bgColor,
-    });
-    pushSnapshot();
-    notify(t.toastEdgeBgRemoved, 'ok');
-  };
-
-  const handleResetAll = () => {
-    const img = origImgRef.current;
-    const c = canvasRef.current;
-    if (!img || !c) return;
-    c.width = img.naturalWidth || img.width;
-    c.height = img.naturalHeight || img.height;
-    syncOverlaySize();
-    clearOverlay();
-    c.getContext('2d').drawImage(img, 0, 0);
+    if (!c) return;
     setCropRect(null);
-    setTool(null);
-    pushSnapshot();
-    requestAnimationFrame(fitCanvas);
-    notify(t.toastResetOrig);
+    smartRemoveBgCanvas(c, {
+      tolerance: wandTol,
+      edgeGradation,
+      cleanLetterHoles: cleanLetters,
+      targetHex: customBgOn ? bgColor : null,
+    });
+    await handleTightTrim();
   };
 
-  const handleSave = () => {
-    if (tool === 'crop' && cropRect) {
-      notify(t.toastFinishCropFirst, 'err');
-      return;
+  const handlePortraitBustAlign = async () => {
+    const c = canvasRef.current;
+    if (!c) return;
+    setCropRect(null);
+    const url = await standardizePortrait(c.toDataURL('image/png'), {
+      removeBg: true,
+      autoBustCrop: true,
+      bgTolerance: wandTol,
+      edgeGradation,
+    });
+    const img = await loadImage(url);
+    c.width = img.width;
+    c.height = img.height;
+    c.getContext('2d').drawImage(img, 0, 0);
+    fitToScreen(c.width, c.height);
+    pushHistory();
+  };
+
+  const initCrop = (aspectStr) => {
+    const c = canvasRef.current;
+    if (!c) return;
+    setTool('crop');
+    setCropAspect(aspectStr);
+    let cw = c.width;
+    let ch = c.height;
+    if (aspectStr !== 'free') {
+      const [aw, ah] = aspectStr.split(':').map(Number);
+      const ratio = aw / ah;
+      if (cw / ch > ratio) cw = ch * ratio;
+      else ch = cw / ratio;
     }
-    const cleanBase =
-      editBaseName.trim() || item.name.replace(/\.[^.]+$/, '') || 'image';
-    const finalName = `${cleanBase}${extMatch}`;
-    onSave(canvasRef.current.toDataURL('image/png'), finalName);
+    setCropRect({
+      x: Math.round((c.width - cw) / 2),
+      y: Math.round((c.height - ch) / 2),
+      w: Math.round(cw),
+      h: Math.round(ch),
+    });
   };
-
-  const canvasBgClass =
-    bgStyle === 'checker'
-      ? 'editor-checker-bg'
-      : bgStyle === 'white'
-      ? 'bg-white'
-      : 'bg-[#09090b]';
 
   const showAltPipette = altHeld && (tool === 'eraser' || tool === 'smart');
-  const showBrushCircle = (tool === 'eraser' || tool === 'smart') && cursorPos && !pickingFor && !showAltPipette;
+  const showBrushCircle =
+    (tool === 'eraser' || tool === 'smart') && cursorPos && !pickingFor && !showAltPipette;
 
   return (
     <div
       role="dialog"
       aria-modal="true"
-      aria-label={t.editorTitle}
-      className="fixed inset-0 z-50 bg-black/90 backdrop-blur-sm flex items-center justify-center p-4"
+      className="fixed inset-0 z-50 bg-black/85 backdrop-blur-sm flex items-center justify-center p-3"
+      onMouseUp={() => {
+        panningRef.current = false;
+        cropDragRef.current = null;
+        if (paintingRef.current) {
+          paintingRef.current = false;
+          lastPtRef.current = null;
+          pushHistory();
+        }
+      }}
     >
-      <div className="bg-surface border border-border-hi rounded-card w-full max-w-[1460px] h-[92vh] flex flex-col overflow-hidden animate-panel-in">
-        {/* TOP HEADER */}
-        <div className="px-5 py-3 border-b border-border flex items-center gap-3 shrink-0">
-          <div className="flex items-center gap-2 shrink-0">
-            <h2 className="text-[14px] font-semibold text-txt-strong">{t.editorTitle}</h2>
-            <InfoTooltip text={t.editorShortcutsTooltip} />
-          </div>
-
-          {/* Editable File Name */}
-          <div className="flex items-center max-w-[300px] w-full bg-surface-2 border border-border focus-within:border-accent rounded-control px-3 h-9 transition-ui">
-            <input
-              type="text"
-              value={editBaseName}
-              onChange={(e) => setEditBaseName(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter') e.currentTarget.blur();
-              }}
-              aria-label={t.fileNamePlaceholder}
-              placeholder={t.fileNamePlaceholder}
-              className="w-full bg-transparent text-[13px] font-medium text-txt-strong focus:outline-none truncate"
-            />
-            <span className="text-[12px] text-txt-faint select-none ml-1">{extMatch}</span>
-          </div>
-
+      <div className="w-full max-w-[1320px] h-[92vh] bg-surface border border-border-hi rounded-card flex flex-col overflow-hidden">
+        {/* HEADER */}
+        <div className="h-13 px-4 border-b border-border flex items-center gap-2.5 shrink-0">
+          <span className="text-[14px] font-semibold text-txt-strong">{t.editorTitle}</span>
+          <input
+            type="text"
+            value={fileName}
+            onChange={(e) => setFileName(e.target.value)}
+            className="h-8 px-2.5 w-48 rounded-control bg-surface-2 border border-border-hi text-[12px] text-txt-strong focus:border-accent focus:outline-none"
+          />
           {canvasDims.w > 0 && (
             <span className="px-2.5 py-1 rounded-pill bg-surface-2 border border-border text-[11px] font-medium tabular-nums text-txt-dim">
               {canvasDims.w} × {canvasDims.h} px
             </span>
           )}
-
           <span className="text-[12px] text-txt-dim ml-auto tabular-nums">
-            {t.historyStep(Math.max(1, histIdx + 1), Math.max(1, history.length))}
+            {t.stepLabel} {Math.max(0, histIdx)} / {Math.max(0, historyRef.current.length - 1)}
           </span>
-
-          <div className="flex items-center gap-1.5">
-            <button
-              type="button"
-              onClick={undo}
-              disabled={histIdx <= 0}
-              className="h-9 px-3 rounded-control bg-surface-2 border border-border-hi text-[12px] font-medium text-txt hover:text-txt-strong disabled:opacity-35 flex items-center gap-1.5 transition-ui"
-            >
-              <Undo2 size={14} /> {t.undoBtn}
-            </button>
-            <button
-              type="button"
-              onClick={redo}
-              disabled={histIdx >= history.length - 1}
-              className="h-9 px-3 rounded-control bg-surface-2 border border-border-hi text-[12px] font-medium text-txt hover:text-txt-strong disabled:opacity-35 flex items-center gap-1.5 transition-ui"
-            >
-              <Redo2 size={14} /> {t.redoBtn}
-            </button>
-            <button
-              type="button"
-              onClick={onClose}
-              aria-label={t.closeBtn}
-              className="h-9 w-9 rounded-control bg-surface-2 border border-border-hi text-txt-dim hover:text-txt-strong flex items-center justify-center transition-ui"
-            >
-              <X size={16} />
-            </button>
-          </div>
+          <button
+            type="button"
+            onClick={handleUndo}
+            disabled={histIdx <= 0}
+            className="h-8 px-2.5 rounded-control bg-surface-2 border border-border text-[12px] text-txt hover:border-border-hi disabled:opacity-35 flex items-center gap-1"
+          >
+            <Undo2 size={14} />
+            <span>{t.undoBtn}</span>
+          </button>
+          <button
+            type="button"
+            onClick={handleRedo}
+            disabled={histIdx >= historyRef.current.length - 1}
+            className="h-8 px-2.5 rounded-control bg-surface-2 border border-border text-[12px] text-txt hover:border-border-hi disabled:opacity-35 flex items-center"
+          >
+            <Redo2 size={14} />
+          </button>
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label={t.closeBtn}
+            className="w-9 h-9 rounded-control text-txt-dim hover:text-txt-strong hover:bg-surface-2 flex items-center justify-center"
+          >
+            <X size={18} />
+          </button>
         </div>
 
-        {/* WORKSPACE */}
-        <div className="flex-1 flex min-h-0 overflow-hidden">
-          {/* STAGE */}
+        {/* WORKSPACE + SIDEBAR */}
+        <div className="flex-1 min-h-0 flex overflow-hidden">
           <div
-            ref={stageRef}
-            onMouseDown={handleStageMouseDown}
-            onMouseMove={handleStageMouseMove}
-            onMouseUp={handleStageMouseUp}
+            ref={wrapRef}
             onMouseLeave={() => {
               setCursorPos(null);
-              clearOverlay();
-              handleStageMouseUp();
+              if (tool === 'wand') clearOverlay();
             }}
-            className={`relative flex-1 overflow-hidden editor-stage-bg select-none ${
+            onMouseDown={(e) => {
+              if (e.button === 1 || (e.button === 0 && (spaceDown.current || (!tool && !pickingFor)))) {
+                panningRef.current = true;
+                panStartRef.current = { x: e.clientX, y: e.clientY, ox: offset.x, oy: offset.y };
+                return;
+              }
+              if (e.button !== 0) return;
+              const pt = screenToCanvas(e.clientX, e.clientY);
+              if (pickingFor || showAltPipette) {
+                const hex = sampleHex(pt.x, pt.y);
+                if (hex) {
+                  if (pickingFor === 'bg') {
+                    setBgColor(hex);
+                    setCustomBgOn(true);
+                  } else {
+                    setSmartColor(hex);
+                    setTool('smart');
+                  }
+                }
+                setPickingFor(null);
+                return;
+              }
+              if (tool === 'wand') applyWandAt(pt.x, pt.y);
+              else if (tool === 'eraser' || tool === 'smart') {
+                paintingRef.current = true;
+                lastPtRef.current = pt;
+                paintStroke(pt, pt);
+              }
+            }}
+            onMouseMove={(e) => {
+              const r = wrapRef.current.getBoundingClientRect();
+              setCursorPos({ x: e.clientX - r.left, y: e.clientY - r.top });
+              if (panningRef.current) {
+                setOffset({
+                  x: panStartRef.current.ox + (e.clientX - panStartRef.current.x),
+                  y: panStartRef.current.oy + (e.clientY - panStartRef.current.y),
+                });
+                return;
+              }
+              if (cropDragRef.current && cropRect) {
+                const { handle, sx, sy, orig } = cropDragRef.current;
+                const dx = (e.clientX - sx) / scale;
+                const dy = (e.clientY - sy) / scale;
+                if (handle === 'move') {
+                  setCropRect({
+                    ...orig,
+                    x: Math.round(orig.x + dx),
+                    y: Math.round(orig.y + dy),
+                  });
+                } else {
+                  // Photoshop-style Alt symmetric resize around center
+                  const mult = e.altKey ? 2 : 1;
+                  const deltaW = (handle.includes('r') ? dx : handle.includes('l') ? -dx : 0) * mult;
+                  const deltaH = (handle.includes('b') ? dy : handle.includes('t') ? -dy : 0) * mult;
+
+                  let nw = Math.max(24, Math.round(orig.w + deltaW));
+                  let nh = Math.max(24, Math.round(orig.h + deltaH));
+
+                  if (cropAspect !== 'free') {
+                    const [aw, ah] = cropAspect.split(':').map(Number);
+                    const ratio = aw / ah;
+                    if (handle === 't' || handle === 'b') {
+                      nw = Math.round(nh * ratio);
+                    } else {
+                      nh = Math.round(nw / ratio);
+                    }
+                  }
+
+                  let nx = orig.x;
+                  let ny = orig.y;
+                  if (e.altKey) {
+                    const cx = orig.x + orig.w / 2;
+                    const cy = orig.y + orig.h / 2;
+                    nx = Math.round(cx - nw / 2);
+                    ny = Math.round(cy - nh / 2);
+                  } else {
+                    if (handle.includes('l')) nx = orig.x + orig.w - nw;
+                    if (handle.includes('t')) ny = orig.y + orig.h - nh;
+                  }
+                  setCropRect({ x: nx, y: ny, w: nw, h: nh });
+                }
+                return;
+              }
+
+              const pt = screenToCanvas(e.clientX, e.clientY);
+              if (paintingRef.current) {
+                paintStroke(lastPtRef.current || pt, pt);
+                lastPtRef.current = pt;
+              } else if (tool === 'wand' && !pickingFor) {
+                renderWandPreview(pt.x, pt.y);
+              }
+            }}
+            className={`flex-1 relative overflow-hidden select-none editor-stage-bg ${
               pickingFor || tool === 'wand' || showAltPipette
                 ? 'cursor-crosshair'
                 : showBrushCircle
                 ? 'cursor-none'
-                : 'cursor-grab active:cursor-grabbing'
+                : 'cursor-grab'
             }`}
           >
-            {/* TRANSFORMED CANVAS LAYER */}
             <div
               style={{
-                transform: `translate(${pan.x}px, ${pan.y}px) scale(${zoom})`,
-                transformOrigin: '0 0',
+                position: 'absolute',
+                left: offset.x,
+                top: offset.y,
+                width: canvasDims.w * scale,
+                height: canvasDims.h * scale,
               }}
-              className={`absolute top-0 left-0 shadow-[0_12px_40px_rgba(0,0,0,0.65)] ring-1 ring-white/15 ${canvasBgClass}`}
+              className={`pointer-events-none ${
+                bgView === 'white'
+                  ? 'bg-white'
+                  : bgView === 'black'
+                  ? 'bg-black'
+                  : 'checker-bg'
+              } ring-1 ring-white/20`}
+            />
+
+            <div
+              style={{
+                position: 'absolute',
+                left: 0,
+                top: 0,
+                transformOrigin: '0 0',
+                transform: `translate(${offset.x}px, ${offset.y}px) scale(${scale})`,
+              }}
             >
-              <canvas
-                ref={canvasRef}
-                className={`block transition-all ${
-                  tool === 'crop' && cropRect ? 'brightness-[0.42]' : ''
-                }`}
-                style={{ imageRendering: zoom > 2.5 ? 'pixelated' : 'auto' }}
-              />
-              <canvas
-                ref={overlayRef}
-                className="pointer-events-none absolute inset-0 block"
-                style={{ imageRendering: zoom > 2.5 ? 'pixelated' : 'auto' }}
-              />
-
-              {/* CROP OVERLAY */}
-              {tool === 'crop' && cropRect && (
-                <div
-                  style={{
-                    left: cropRect.x,
-                    top: cropRect.y,
-                    width: cropRect.w,
-                    height: cropRect.h,
-                    backdropFilter: 'brightness(2.38)',
-                  }}
-                  onMouseDown={(e) => {
-                    e.stopPropagation();
-                    cropAction.current = {
-                      type: 'move',
-                      startMx: e.clientX,
-                      startMy: e.clientY,
-                      startRect: { ...cropRect },
-                    };
-                  }}
-                  className="absolute border-2 border-accent cursor-move"
-                >
-                  <div className="pointer-events-none absolute -top-7 left-0 px-2 py-0.5 rounded bg-black/85 border border-accent/60 text-[11px] font-semibold tabular-nums text-white whitespace-nowrap">
-                    {cropAspect === "free" ? t.cropFree : cropAspect} · {Math.round(cropRect.w)} × {Math.round(cropRect.h)} px
-                  </div>
-                  <div className="pointer-events-none absolute inset-0 grid grid-cols-3 grid-rows-3">
-                    {[...Array(9)].map((_, idx) => (
-                      <div key={idx} className="border border-white/25" />
-                    ))}
-                  </div>
-
-                  {['nw', 'n', 'ne', 'e', 'se', 's', 'sw', 'w'].map((dir) => {
-                    const posMap = {
-                      nw: '-top-1.5 -left-1.5 cursor-nwse-resize',
-                      n: '-top-1.5 left-1/2 -translate-x-1/2 cursor-ns-resize',
-                      ne: '-top-1.5 -right-1.5 cursor-nesw-resize',
-                      e: 'top-1/2 -right-1.5 -translate-y-1/2 cursor-ew-resize',
-                      se: '-bottom-1.5 -right-1.5 cursor-nwse-resize',
-                      s: '-bottom-1.5 left-1/2 -translate-x-1/2 cursor-ns-resize',
-                      sw: '-bottom-1.5 -left-1.5 cursor-nesw-resize',
-                      w: 'top-1/2 -left-1.5 -translate-y-1/2 cursor-ew-resize',
-                    };
-                    return (
-                      <div
-                        key={dir}
-                        onMouseDown={(e) => {
-                          e.stopPropagation();
-                          cropAction.current = {
-                            type: dir,
-                            startMx: e.clientX,
-                            startMy: e.clientY,
-                            startRect: { ...cropRect },
-                          };
-                        }}
-                        style={{
-                          transform: `scale(${1 / zoom})`,
-                          transformOrigin: 'center',
-                        }}
-                        className={`absolute w-3.5 h-3.5 bg-accent border border-white rounded-sm ${posMap[dir]}`}
-                      />
-                    );
-                  })}
-                </div>
-              )}
+              <canvas ref={canvasRef} className="block" />
+              <canvas ref={overlayRef} className="block absolute inset-0 pointer-events-none" />
             </div>
 
-            {/* BRUSH CURSOR RING */}
+            {cropRect && (
+              <div
+                onMouseDown={(e) => {
+                  e.stopPropagation();
+                  cropDragRef.current = {
+                    handle: 'move',
+                    sx: e.clientX,
+                    sy: e.clientY,
+                    orig: { ...cropRect },
+                  };
+                }}
+                style={{
+                  position: 'absolute',
+                  left: offset.x + cropRect.x * scale,
+                  top: offset.y + cropRect.y * scale,
+                  width: cropRect.w * scale,
+                  height: cropRect.h * scale,
+                }}
+                className="border-2 border-accent shadow-[0_0_0_9999px_rgba(0,0,0,0.72)] cursor-move z-20"
+              >
+                <div className="pointer-events-none absolute -top-7 left-0 px-2 py-0.5 rounded bg-black/85 border border-accent/60 text-[11px] font-semibold tabular-nums text-white whitespace-nowrap">
+                  {cropAspect === 'free' ? t.cropFree : cropAspect} · {Math.round(cropRect.w)} ×{' '}
+                  {Math.round(cropRect.h)} px
+                </div>
+                {['tl', 'tr', 'bl', 'br', 'l', 'r', 't', 'b'].map((h) => (
+                  <div
+                    key={h}
+                    onMouseDown={(e) => {
+                      e.stopPropagation();
+                      cropDragRef.current = {
+                        handle: h,
+                        sx: e.clientX,
+                        sy: e.clientY,
+                        orig: { ...cropRect },
+                      };
+                    }}
+                    className={`absolute w-3 h-3 bg-accent border-2 border-white rounded-sm ${
+                      h === 'tl'
+                        ? '-top-1.5 -left-1.5 cursor-nwse-resize'
+                        : h === 'tr'
+                        ? '-top-1.5 -right-1.5 cursor-nesw-resize'
+                        : h === 'bl'
+                        ? '-bottom-1.5 -left-1.5 cursor-nesw-resize'
+                        : h === 'br'
+                        ? '-bottom-1.5 -right-1.5 cursor-nwse-resize'
+                        : h === 'l'
+                        ? 'top-1/2 -translate-y-1/2 -left-1.5 cursor-ew-resize'
+                        : h === 'r'
+                        ? 'top-1/2 -translate-y-1/2 -right-1.5 cursor-ew-resize'
+                        : h === 't'
+                        ? '-top-1.5 left-1/2 -translate-x-1/2 cursor-ns-resize'
+                        : '-bottom-1.5 left-1/2 -translate-x-1/2 cursor-ns-resize'
+                    }`}
+                  />
+                ))}
+              </div>
+            )}
+
             {showBrushCircle && (
               <div
                 style={{
                   left: cursorPos.x,
                   top: cursorPos.y,
-                  width: Math.max(6, brushSize * zoom),
-                  height: Math.max(6, brushSize * zoom),
-                  transform: 'translate(-50%, -50%)',
+                  width: brushSize * scale,
+                  height: brushSize * scale,
                 }}
-                className={`pointer-events-none absolute rounded-pill border-2 flex items-center justify-center ${
+                className={`pointer-events-none absolute -translate-x-1/2 -translate-y-1/2 rounded-pill border-2 flex items-center justify-center z-30 ${
                   tool === 'smart'
                     ? 'border-accent shadow-[0_0_0_1px_rgba(255,255,255,0.75)]'
                     : 'border-white shadow-[0_0_0_1px_rgba(0,0,0,0.85)]'
@@ -1096,355 +846,372 @@ export default function EditorModal({ t, item, type = 'logo', notify, onClose, o
               </div>
             )}
 
-            {/* BOTTOM FLOATING ZOOM & BACKDROP BAR */}
+            {/* Zoom & Backdrop Pill */}
             <div
               onMouseDown={(e) => e.stopPropagation()}
-              className="absolute bottom-4 left-1/2 -translate-x-1/2 bg-surface/95 backdrop-blur-md border border-border-hi rounded-pill px-3.5 py-1.5 flex items-center gap-2 shadow-2xl"
+              className="absolute bottom-3 left-3 z-30 flex items-center gap-1.5 px-2.5 py-1.5 rounded-pill bg-black/80 border border-white/15 text-white"
             >
               <button
                 type="button"
-                onClick={() => stepZoom(-1)}
-                aria-label="Zoom out"
-                className="w-7 h-7 flex items-center justify-center rounded-pill hover:bg-surface-2 text-txt-dim hover:text-txt-strong"
+                onClick={() =>
+                  zoomAt(
+                    ZOOM_STEPS[Math.max(0, ZOOM_STEPS.findIndex((z) => z >= scale) - 1)] || 0.25
+                  )
+                }
+                className="w-6 h-6 rounded-pill hover:bg-white/15 flex items-center justify-center"
               >
                 <ZoomOut size={14} />
               </button>
-              <span className="text-[12px] font-semibold tabular-nums w-12 text-center text-txt-strong">
-                {Math.round(zoom * 100)}%
+              <span className="text-[12px] font-semibold tabular-nums min-w-[44px] text-center">
+                {Math.round(scale * 100)}%
               </span>
               <button
                 type="button"
-                onClick={() => stepZoom(1)}
-                aria-label="Zoom in"
-                className="w-7 h-7 flex items-center justify-center rounded-pill hover:bg-surface-2 text-txt-dim hover:text-txt-strong"
+                onClick={() => zoomAt(ZOOM_STEPS.find((z) => z > scale + 0.01) || 6)}
+                className="w-6 h-6 rounded-pill hover:bg-white/15 flex items-center justify-center"
               >
                 <ZoomIn size={14} />
               </button>
               <button
                 type="button"
-                onClick={fitCanvas}
-                aria-label="Fit canvas to view"
-                className="w-7 h-7 flex items-center justify-center rounded-pill hover:bg-surface-2 text-txt-dim hover:text-txt-strong"
+                onClick={() => fitToScreen()}
+                className="w-6 h-6 rounded-pill hover:bg-white/15 flex items-center justify-center"
               >
                 <Maximize2 size={13} />
               </button>
-
-              <div className="h-4 w-px bg-border-hi mx-1" aria-hidden="true" />
-
+              <div className="w-px h-3.5 bg-white/20 mx-1" />
               {[
-                ['checker', 'Checker'],
-                ['white', 'White'],
-                ['dark', 'Dark'],
-              ].map(([k, label]) => (
+                ['checker', 'bg-neutral-500'],
+                ['white', 'bg-white'],
+                ['black', 'bg-black'],
+              ].map(([id, cls]) => (
                 <button
-                  key={k}
+                  key={id}
                   type="button"
-                  aria-label={`${t.bgPreviewLabel}: ${label}`}
-                  onClick={() => setBgStyle(k)}
-                  className={`w-5 h-5 rounded-pill border ${
-                    bgStyle === k ? 'border-accent ring-2 ring-accent/40' : 'border-border-hi'
-                  } ${
-                    k === 'checker'
-                      ? 'editor-checker-bg'
-                      : k === 'white'
-                      ? 'bg-white'
-                      : 'bg-[#09090b]'
+                  onClick={() => setBgView(id)}
+                  className={`w-5 h-5 rounded flex items-center justify-center border ${
+                    bgView === id ? 'border-accent' : 'border-white/25 opacity-70'
                   }`}
-                />
+                >
+                  <span className={`w-3 h-3 rounded-sm ${cls}`} />
+                </button>
               ))}
             </div>
           </div>
 
-          {/* RIGHT SIDEBAR */}
-          <aside className="w-[330px] shrink-0 bg-surface border-l border-border p-4 overflow-y-auto flex flex-col gap-4">
-            {/* Quick Standardization */}
-            <div className="space-y-2 pb-3.5 border-b border-border">
-              <div className="flex items-center justify-between">
-                <span className="text-[13px] font-semibold text-txt-strong">
-                  {t.autoAlignSection}
-                </span>
-                <InfoTooltip text={t.autoAlignTooltip} />
+          {/* RIGHT TOOLS SIDEBAR */}
+          <div className="w-[312px] shrink-0 border-l border-border bg-surface flex flex-col overflow-y-auto">
+            {/* 1. QUICK ACTIONS: MAIN RED BUTTON + TRIM MARGINS (LEFT) & REMOVE BG (RIGHT) */}
+            <div className="p-3.5 border-b border-border space-y-2">
+              <div className="text-[12px] font-semibold text-txt-strong">
+                {t.quickActionsTitle}
               </div>
-              <button
-                type="button"
-                onClick={handleAutoBustAlign}
-                className="w-full h-9 px-3 rounded-control bg-accent-soft border border-accent/40 text-txt-strong text-[12px] font-semibold flex items-center justify-center gap-1.5 hover:border-accent transition-ui"
-              >
-                <UserCheck size={14} className="text-accent-txt" />
-                <span>{t.alignChestBtn}</span>
-              </button>
-              <div className="grid grid-cols-2 gap-2">
+
+              {type === 'portrait' ? (
                 <button
                   type="button"
-                  onClick={handleTightSquareTrim}
-                  className="h-9 px-2.5 rounded-control bg-surface-2 border border-border-hi text-[12px] font-medium text-txt hover:text-txt-strong hover:border-accent flex items-center justify-center gap-1.5 transition-ui"
+                  onClick={handlePortraitBustAlign}
+                  className="w-full h-10 px-3 rounded-control bg-accent hover:bg-accent-hover text-white text-[12px] font-semibold flex items-center justify-center gap-1.5 transition-ui"
                 >
-                  <Minimize2 size={13} />
-                  <span className="truncate">{t.trimEdgesBtn}</span>
+                  <Sparkles size={14} />
+                  <span>{t.alignBustBtn}</span>
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={handleComboBgAndTrim}
+                  className="w-full h-10 px-3 rounded-control bg-accent hover:bg-accent-hover text-white text-[12px] font-semibold flex items-center justify-center gap-1.5 transition-ui"
+                >
+                  <Sparkles size={14} />
+                  <span>{t.mainLogoActionBtn}</span>
+                </button>
+              )}
+
+              <div className="grid grid-cols-2 gap-1.5">
+                <button
+                  type="button"
+                  onClick={handleTightTrim}
+                  className="h-9 px-2 rounded-control bg-surface-2 border border-border-hi text-[12px] font-medium text-txt hover:text-txt-strong hover:border-accent flex items-center justify-center gap-1 transition-ui"
+                >
+                  <Crop size={13} />
+                  <span>{t.trimMarginsBtn}</span>
                 </button>
                 <button
                   type="button"
-                  onClick={handleAutoBgRemove}
-                  className="h-9 px-2.5 rounded-control bg-surface-2 border border-border-hi text-[12px] font-medium text-txt hover:text-txt-strong hover:border-accent flex items-center justify-center gap-1.5 transition-ui"
+                  onClick={handleSmartRemoveBg}
+                  className="h-9 px-2 rounded-control bg-surface-2 border border-border-hi text-[12px] font-medium text-txt hover:text-txt-strong hover:border-accent flex items-center justify-center gap-1 transition-ui"
                 >
-                  <Sparkles size={13} />
-                  <span className="truncate">{t.removeEdgeBgBtn}</span>
+                  <Scissors size={13} />
+                  <span>{t.removeBgOnlyBtn}</span>
                 </button>
               </div>
             </div>
 
-            {/* Manual Tools */}
-            <div className="space-y-2">
-              <div className="flex items-center justify-between">
-                <span className="text-[13px] font-semibold text-txt-strong">
-                  {t.toolsSection}
-                </span>
-                <InfoTooltip text={t.toolsTooltip} />
-              </div>
-              <div className="grid grid-cols-2 gap-2">
-                {[
-                  { id: 'wand', label: t.toolWand, Icon: Wand2 },
-                  { id: 'crop', label: t.toolCrop, Icon: Crop },
-                  { id: 'eraser', label: t.toolEraser, Icon: Eraser },
-                  { id: 'smart', label: t.toolSmartEraser, Icon: Sparkles },
-                ].map(({ id, label, Icon }) => {
-                  const active = tool === id;
-                  return (
+            {/* 2. SMART BG GRADATION, CUSTOM BG EYEDROPPER & LETTER HOLES */}
+            <div className="p-3.5 border-b border-border space-y-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <label className="flex items-center gap-2 text-[12px] text-txt cursor-pointer select-none">
+                  <input
+                    type="checkbox"
+                    checked={customBgOn}
+                    onChange={(e) => setCustomBgOn(e.target.checked)}
+                    className="accent-accent"
+                  />
+                  <span>{t.bgCustomMode}</span>
+                </label>
+                {customBgOn && (
+                  <div className="flex items-center gap-1.5">
+                    <input
+                      type="color"
+                      value={bgColor}
+                      onChange={(e) => setBgColor(e.target.value)}
+                      className="w-6 h-6 rounded border border-border-hi bg-transparent cursor-pointer"
+                    />
                     <button
-                      key={id}
                       type="button"
-                      onClick={() => setTool((cur) => (cur === id ? null : id))}
-                      className={`h-10 px-2.5 rounded-control border text-[12px] font-medium flex items-center gap-2 transition-ui ${
-                        active
-                          ? 'border-accent bg-accent-soft text-txt-strong font-semibold'
-                          : 'border-border bg-surface-2 text-txt-dim hover:border-border-hi hover:text-txt-strong'
+                      onClick={() => setPickingFor(pickingFor === 'bg' ? null : 'bg')}
+                      className={`px-2 h-6 rounded text-[11px] border ${
+                        pickingFor === 'bg'
+                          ? 'border-accent bg-accent-soft text-txt-strong'
+                          : 'border-border-hi text-txt-dim hover:text-txt-strong'
                       }`}
                     >
-                      <Icon size={14} className={active ? 'text-accent-txt' : ''} />
-                      <span className="truncate">{label}</span>
+                      {t.pickBgBtn}
                     </button>
-                  );
-                })}
-              </div>
-            </div>
-
-            {/* Brush & Smart Eraser Panel */}
-            {(tool === 'eraser' || tool === 'smart') && (
-              <div className="space-y-3 p-3.5 rounded-control bg-surface-2 border border-border">
-                <div className="flex items-center justify-between text-[12px]">
-                  <div className="flex items-center gap-1.5 text-txt-dim">
-                    <span>{t.brushSizeLabel}</span>
-                    <InfoTooltip text={t.brushTooltip} />
                   </div>
+                )}
+              </div>
+
+              <div className="space-y-1">
+                <div className="flex justify-between text-[12px]">
+                  <span className="text-txt-dim">{t.bgToleranceLabel}</span>
+                  <span className="font-semibold tabular-nums text-txt-strong">{wandTol}</span>
+                </div>
+                <input
+                  type="range"
+                  min="5"
+                  max="95"
+                  value={wandTol}
+                  onChange={(e) => setWandTol(Number(e.target.value))}
+                  className="w-full"
+                />
+              </div>
+
+              <div className="space-y-1">
+                <div className="flex justify-between text-[12px]">
+                  <span className="text-txt-dim">{t.edgeGradationLabel}</span>
                   <span className="font-semibold tabular-nums text-txt-strong">
-                    {brushSize} px
+                    {edgeGradation}%
                   </span>
                 </div>
                 <input
                   type="range"
-                  min="2"
-                  max="160"
-                  value={brushSize}
-                  aria-label={t.brushSizeLabel}
-                  onChange={(e) => setBrushSize(Number(e.target.value))}
+                  min="0"
+                  max="100"
+                  value={edgeGradation}
+                  onChange={(e) => setEdgeGradation(Number(e.target.value))}
                   className="w-full"
                 />
+              </div>
 
-                {tool === 'smart' && (
-                  <>
-                    <div className="flex items-center gap-2 pt-1">
-                      <span className="text-[12px] text-txt-dim">{t.targetColorLabel}:</span>
-                      <input
-                        type="color"
-                        value={smartColor}
-                        aria-label={t.targetColorLabel}
-                        onChange={(e) => setSmartColor(e.target.value)}
-                        className="w-7 h-7 rounded border border-border-hi cursor-pointer bg-transparent"
+              {type === 'logo' && (
+                <label className="flex items-center gap-2 text-[12px] text-txt cursor-pointer select-none">
+                  <input
+                    type="checkbox"
+                    checked={cleanLetters}
+                    onChange={(e) => setCleanLetters(e.target.checked)}
+                    className="accent-accent"
+                  />
+                  <span>{t.cleanLettersLabel}</span>
+                </label>
+              )}
+            </div>
+
+            {/* 3. RETOUCH TOOLS */}
+            <div className="p-3.5 border-b border-border space-y-2.5">
+              <div className="text-[12px] font-semibold text-txt-strong">{t.toolsTitle}</div>
+              <div className="grid grid-cols-4 gap-1.5">
+                {[
+                  ['wand', Wand2, t.toolWand],
+                  ['crop', Crop, t.toolCrop],
+                  ['eraser', Eraser, t.toolEraser],
+                  ['smart', Pipette, t.toolSmart],
+                ].map(([id, Icon, label]) => (
+                  <button
+                    key={id}
+                    type="button"
+                    title={label}
+                    aria-label={label}
+                    onClick={() => {
+                      if (id === 'crop') {
+                        if (tool === 'crop') {
+                          setCropRect(null);
+                          setTool(null);
+                        } else initCrop('free');
+                      } else {
+                        setCropRect(null);
+                        setTool(tool === id ? null : id);
+                      }
+                    }}
+                    className={`h-10 rounded-control border relative flex items-center justify-center transition-ui ${
+                      tool === id
+                        ? 'border-accent bg-accent-soft text-accent-txt'
+                        : 'border-border bg-surface-2 text-txt-dim hover:text-txt-strong'
+                    }`}
+                  >
+                    <Icon size={17} />
+                    {id === 'smart' && (
+                      <span
+                        style={{ backgroundColor: smartColor }}
+                        className="w-2 h-2 rounded-pill border border-black/70 absolute bottom-1.5 right-1.5"
                       />
-                      <button
-                        type="button"
-                        onClick={() =>
-                          setPickingFor((p) => (p === 'smart' ? null : 'smart'))
-                        }
-                        className={`flex-1 h-8 px-2.5 rounded-control border text-[11px] font-medium flex items-center justify-center gap-1 transition-ui ${
-                          pickingFor === 'smart'
-                            ? 'border-accent bg-accent-soft text-txt-strong'
-                            : 'border-border-hi bg-surface text-txt-dim hover:text-txt-strong'
-                        }`}
-                      >
-                        <Pipette size={12} /> {t.sampleAltClick}
-                      </button>
-                    </div>
+                    )}
+                  </button>
+                ))}
+              </div>
 
-                    <div>
-                      <div className="flex justify-between text-[12px] text-txt-dim mb-1">
-                        <span>{t.colorToleranceLabel}</span>
+              {tool === 'wand' && (
+                <label className="flex items-center gap-2 text-[12px] text-txt-dim cursor-pointer select-none pt-1">
+                  <input
+                    type="checkbox"
+                    checked={wandContiguous}
+                    onChange={(e) => setWandContiguous(e.target.checked)}
+                    className="accent-accent"
+                  />
+                  <span>{t.contiguousLabel}</span>
+                </label>
+              )}
+
+              {(tool === 'eraser' || tool === 'smart') && (
+                <div className="space-y-2 pt-1">
+                  <div className="flex justify-between text-[12px]">
+                    <span className="text-txt-dim">{t.brushSizeLabel}</span>
+                    <span className="font-semibold tabular-nums text-txt-strong">
+                      {brushSize}px
+                    </span>
+                  </div>
+                  <input
+                    type="range"
+                    min="2"
+                    max="180"
+                    value={brushSize}
+                    onChange={(e) => setBrushSize(Number(e.target.value))}
+                    className="w-full"
+                  />
+
+                  {tool === 'smart' && (
+                    <div className="p-2.5 rounded-control bg-surface-2 border border-border space-y-2">
+                      <div className="flex items-center gap-2">
+                        <input
+                          type="color"
+                          value={smartColor}
+                          onChange={(e) => setSmartColor(e.target.value)}
+                          className="w-7 h-7 rounded border border-border-hi bg-transparent cursor-pointer"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => setPickingFor(pickingFor === 'smart' ? null : 'smart')}
+                          className="ml-auto px-2.5 h-7 rounded-control border border-border-hi text-[11px] font-medium text-txt hover:border-accent"
+                        >
+                          {t.pickColorBtn}
+                        </button>
+                      </div>
+                      <div className="flex justify-between text-[11px]">
+                        <span className="text-txt-dim">{t.colorTolLabel}</span>
                         <span className="font-semibold tabular-nums text-txt-strong">
                           {smartTol}
                         </span>
                       </div>
                       <input
                         type="range"
-                        min="5"
+                        min="4"
                         max="110"
                         value={smartTol}
-                        aria-label={t.colorToleranceLabel}
                         onChange={(e) => setSmartTol(Number(e.target.value))}
                         className="w-full"
                       />
                     </div>
-                  </>
-                )}
-              </div>
-            )}
-
-            {/* Magic Wand & Edge BG Panel */}
-            <div className="space-y-3 p-3.5 rounded-control bg-surface-2 border border-border">
-              <div className="flex items-center justify-between">
-                <span className="text-[12px] font-semibold text-txt-strong">
-                  {t.wandSection}
-                </span>
-                <InfoTooltip text={t.wandTooltip} />
-              </div>
-
-              <div>
-                <div className="flex justify-between text-[12px] text-txt-dim mb-1">
-                  <span>{t.wandTolerance}</span>
-                  <span className="font-semibold tabular-nums text-txt-strong">{wandTol}</span>
+                  )}
                 </div>
-                <input
-                  type="range"
-                  min="2"
-                  max="110"
-                  value={wandTol}
-                  aria-label={t.wandTolerance}
-                  onChange={(e) => setWandTol(Number(e.target.value))}
-                  className="w-full"
-                />
-              </div>
-
-              <div>
-                <div className="flex justify-between text-[12px] text-txt-dim mb-1">
-                  <span>{t.edgeSmoothing}</span>
-                  <span className="font-semibold tabular-nums text-txt-strong">
-                    {wandSmooth} px
-                  </span>
-                </div>
-                <input
-                  type="range"
-                  min="0"
-                  max="6"
-                  value={wandSmooth}
-                  aria-label={t.edgeSmoothing}
-                  onChange={(e) => setWandSmooth(Number(e.target.value))}
-                  className="w-full"
-                />
-              </div>
-
-              <label className="flex items-center gap-2 text-[12px] text-txt cursor-pointer select-none">
-                <input
-                  type="checkbox"
-                  checked={wandContig}
-                  onChange={(e) => setWandContig(e.target.checked)}
-                  className="accent-accent w-4 h-4 rounded"
-                />
-                <span>{t.contiguousOnly}</span>
-              </label>
-
-              <div className="flex items-center gap-2 pt-1 border-t border-border">
-                <span className="text-[12px] text-txt-dim">{t.edgeBgColor}:</span>
-                <input
-                  type="color"
-                  value={bgColor}
-                  aria-label={t.edgeBgColor}
-                  onChange={(e) => setBgColor(e.target.value)}
-                  className="w-7 h-7 rounded border border-border-hi cursor-pointer bg-transparent"
-                />
-                <button
-                  type="button"
-                  onClick={() => setPickingFor((p) => (p === 'bg' ? null : 'bg'))}
-                  className={`flex-1 h-8 px-2.5 rounded-control border text-[11px] font-medium flex items-center justify-center gap-1 transition-ui ${
-                    pickingFor === 'bg'
-                      ? 'border-accent bg-accent-soft text-txt-strong'
-                      : 'border-border-hi bg-surface text-txt-dim hover:text-txt-strong'
-                  }`}
-                >
-                  <Pipette size={12} /> {t.eyedropperBtn}
-                </button>
-              </div>
+              )}
             </div>
 
-            {/* Crop Aspect Panel */}
-            {tool === 'crop' && (
-              <div className="space-y-2.5 p-3.5 rounded-control bg-surface-2 border border-accent/50">
-                <div className="flex items-center justify-between">
-                  <span className="text-[12px] font-semibold text-txt-strong">
-                    {t.cropSection}
-                  </span>
-                  <InfoTooltip text={t.cropTooltip} />
-                </div>
-
-                <div className="grid grid-cols-4 gap-1.5">
-                  {[
-                    ['1:1', '1:1'],
-                    ['4:5', '4:5'],
-                    ['2:1', '2:1'],
-                    ['free', t.cropFree],
-                  ].map(([val, lbl]) => (
-                    <button
-                      key={val}
-                      type="button"
-                      onClick={() => setCropAspect(val)}
-                      className={`h-8 rounded-pill border text-[11px] font-semibold transition-ui ${
-                        cropAspect === val
-                          ? 'bg-pill-bg text-pill-txt border-transparent'
-                          : 'border-border-hi bg-surface text-txt-dim hover:text-txt-strong'
-                      }`}
-                    >
-                      {lbl}
-                    </button>
-                  ))}
-                </div>
-
+            {/* 4. CROP ASPECTS */}
+            <div className="p-3.5 space-y-2">
+              <div className="text-[12px] font-semibold text-txt-strong">{t.cropTitle}</div>
+              <div className="grid grid-cols-2 gap-1.5">
+                {[
+                  [t.cropFree, 'free'],
+                  ['1 : 1', '1:1'],
+                  ['4 : 5', '4:5'],
+                  ['2 : 1', '2:1'],
+                ].map(([lbl, asp]) => (
+                  <button
+                    key={asp}
+                    type="button"
+                    onClick={() => initCrop(asp)}
+                    className={`h-8 rounded-control border text-[12px] font-medium transition-ui ${
+                      tool === 'crop' && cropAspect === asp
+                        ? 'border-accent bg-accent-soft text-txt-strong'
+                        : 'border-border bg-surface-2 text-txt-dim hover:text-txt-strong'
+                    }`}
+                  >
+                    {lbl}
+                  </button>
+                ))}
+              </div>
+              {cropRect && (
                 <button
                   type="button"
                   onClick={applyCrop}
-                  className="w-full h-9 rounded-control bg-accent hover:bg-accent-hover text-white font-semibold text-[12px] flex items-center justify-center gap-1.5 transition-ui"
+                  className="w-full h-9 rounded-control bg-accent hover:bg-accent-hover text-white text-[12px] font-semibold flex items-center justify-center gap-1.5"
                 >
-                  <Check size={14} /> {t.applyCropBtn}
+                  <Check size={14} />
+                  <span>{t.applyCropBtn}</span>
                 </button>
-
-                <button
-                  type="button"
-                  onClick={() => {
-                    setCropRect(null);
-                    setTool(null);
-                  }}
-                  className="w-full h-8 rounded-control border border-border-hi text-[12px] text-txt-dim hover:text-txt-strong transition-ui"
-                >
-                  {t.cancelCropBtn}
-                </button>
-              </div>
-            )}
-
-            {/* Bottom Actions */}
-            <div className="mt-auto pt-3 border-t border-border space-y-2">
-              <button
-                type="button"
-                onClick={handleResetAll}
-                className="w-full h-10 rounded-control border border-border-hi text-[12px] font-medium text-txt-dim hover:text-txt-strong flex items-center justify-center gap-1.5 transition-ui"
-              >
-                <RotateCcw size={13} /> {t.resetAllBtn}
-              </button>
-              <button
-                type="button"
-                onClick={handleSave}
-                className="w-full h-11 rounded-control bg-accent hover:bg-accent-hover text-white font-semibold text-[13px] flex items-center justify-center gap-2 transition-ui"
-              >
-                <Check size={16} /> {t.saveChangesBtn}
-              </button>
+              )}
             </div>
-          </aside>
+          </div>
+        </div>
+
+        {/* FOOTER */}
+        <div className="h-14 px-4 border-t border-border flex items-center justify-between bg-surface shrink-0">
+          <button
+            type="button"
+            onClick={() => {
+              if (historyRef.current.length > 0) {
+                setCropRect(null);
+                restoreHistory(0);
+              }
+            }}
+            className="h-9 px-3.5 rounded-control bg-surface-2 border border-border-hi text-[12px] font-medium text-txt hover:text-txt-strong flex items-center gap-1.5"
+          >
+            <RotateCcw size={14} />
+            <span>{t.resetBtn}</span>
+          </button>
+
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={onClose}
+              className="h-10 px-4 rounded-control border border-border-hi text-[13px] font-medium text-txt hover:text-txt-strong"
+            >
+              {t.cancelBtn}
+            </button>
+            <button
+              type="button"
+              disabled={!!cropRect}
+              onClick={() => {
+                const c = canvasRef.current;
+                if (!c) return;
+                onSave(c.toDataURL('image/png'), (fileName.trim() || 'image') + ext);
+              }}
+              className="h-10 px-5 rounded-control bg-accent hover:bg-accent-hover text-white text-[13px] font-semibold flex items-center gap-1.5 disabled:opacity-40"
+            >
+              <Check size={16} />
+              <span>{t.saveBtn}</span>
+            </button>
+          </div>
         </div>
       </div>
     </div>

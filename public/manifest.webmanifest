@@ -1,21 +1,26 @@
 {
   "name": "Cutout Studio",
   "short_name": "Cutout Studio",
-  "description": "Browser-based tool to clean up logos and portraits: background removal, auto-crop, and optional Gemini AI reconstruction.",
+  "description": "Smart background removal for logos and 1:1 portraits.",
   "start_url": "/",
   "display": "standalone",
   "background_color": "#000000",
-  "theme_color": "#000000",
+  "theme_color": "#DC2626",
   "icons": [
     {
-      "src": "/icon-192.png",
+      "src": "/logo.png",
       "sizes": "192x192",
       "type": "image/png"
     },
     {
-      "src": "/icon-512.png",
-      "sizes": "512x512",
+      "src": "/apple-touch-icon.png",
+      "sizes": "180x180",
       "type": "image/png"
+    },
+    {
+      "src": "/favicon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml"
     }
   ]
 }

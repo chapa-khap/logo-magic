@@ -1,10 +1,7 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none">
   <rect width="64" height="64" rx="16" fill="#171717"/>
-  <rect x="1" y="1" width="62" height="62" rx="15" stroke="#FFFFFF" stroke-opacity="0.14" stroke-width="2"/>
-  <!-- Red crop L-brackets -->
-  <path d="M14 25V16C14 14.8954 14.8954 14 16 14H25" stroke="#DC2626" stroke-width="4.5" stroke-linecap="round"/>
-  <path d="M50 39V48C50 49.1046 49.1046 50 48 50H39" stroke="#DC2626" stroke-width="4.5" stroke-linecap="round"/>
-  <!-- Crisp white cutout subject mark -->
-  <rect x="22" y="22" width="20" height="20" rx="5" fill="#FFFFFF"/>
-  <circle cx="45" cy="19" r="3.5" fill="#DC2626"/>
+  <rect x="1.5" y="1.5" width="61" height="61" rx="14.5" stroke="#FFFFFF" stroke-opacity="0.14" stroke-width="3"/>
+  <rect x="13" y="13" width="24" height="24" rx="6" stroke="#FFFFFF" stroke-width="3.5" stroke-dasharray="5 4"/>
+  <rect x="25" y="25" width="26" height="26" rx="7" fill="#DC2626"/>
+  <path d="M33 38L36.5 41.5L43.5 34.5" stroke="#FFFFFF" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round"/>
 </svg>

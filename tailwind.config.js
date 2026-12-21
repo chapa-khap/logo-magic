@@ -7,21 +7,18 @@ export default {
   darkMode: ['selector', '[data-theme="dark"]'],
   theme: {
     extend: {
-      fontFamily: {
-        sans: [
-          'Fixel',
-          'ui-sans-serif',
-          'system-ui',
-          '-apple-system',
-          '"Segoe UI"',
-          'Roboto',
-          'sans-serif',
-        ],
+      spacing: {
+        '13': '3.25rem',
       },
       borderRadius: {
         card: '16px',
         control: '10px',
-        pill: '999px',
+        pill: '9999px',
+      },
+      fontFamily: {
+        sans: ['FixelVariable', 'FixelText', '-apple-system', 'BlinkMacSystemFont', 'Inter', 'Segoe UI', 'sans-serif'],
+        display: ['FixelVariable', 'FixelDisplay', 'FixelText', '-apple-system', 'BlinkMacSystemFont', 'sans-serif'],
+        mono: ['ui-monospace', 'SFMono-Regular', 'Menlo', 'Monaco', 'Consolas', 'monospace'],
       },
       colors: {
         bg: 'var(--bg)',
@@ -38,8 +35,6 @@ export default {
         'accent-hover': 'var(--accent-hover)',
         'accent-soft': 'var(--accent-soft)',
         'accent-txt': 'var(--accent-txt)',
-        'pill-bg': 'var(--pill-active-bg)',
-        'pill-txt': 'var(--pill-active-text)',
         success: 'var(--success)',
         warning: 'var(--warning)',
         error: 'var(--error)',

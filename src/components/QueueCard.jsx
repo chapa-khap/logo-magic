@@ -1,16 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import {
-  Download,
-  Edit3,
-  Play,
-  RotateCcw,
-  Trash2,
-  Pencil,
-  CheckCircle2,
-  AlertCircle,
-  Loader2,
-  Clock,
-} from 'lucide-react';
+import { Download, Edit3, Play, RotateCcw, Trash2, Pencil, Eye } from 'lucide-react';
 
 export default function QueueCard({
   t,
@@ -21,7 +10,8 @@ export default function QueueCard({
   onDownload,
   onRemove,
 }) {
-  const [previewSrc, setPreviewSrc] = useState(item.result || '');
+  const [origSrc, setOrigSrc] = useState('');
+  const [holdOriginal, setHoldOriginal] = useState(false);
 
   const extMatch = item.name.match(/\.[^.]+$/)?.[0] || '.png';
   const baseFromProp = item.name.replace(/\.[^.]+$/, '');
@@ -32,17 +22,12 @@ export default function QueueCard({
   }, [item.name]);
 
   useEffect(() => {
-    if (item.result) {
-      setPreviewSrc(item.result);
-      return undefined;
-    }
     if (item.file) {
       const url = URL.createObjectURL(item.file);
-      setPreviewSrc(url);
+      setOrigSrc(url);
       return () => URL.revokeObjectURL(url);
     }
-    return undefined;
-  }, [item.result, item.file]);
+  }, [item.file]);
 
   const commitRename = () => {
     const trimmed = draftName.trim();
@@ -56,67 +41,53 @@ export default function QueueCard({
     }
   };
 
-  const statusConfig = {
-    pending: {
-      label: t.statusPending,
-      Icon: Clock,
-      cls: 'text-txt-dim bg-surface-2 border-border',
-      spin: false,
-    },
-    processing: {
-      label: t.statusProcessing,
-      Icon: Loader2,
-      cls: 'text-warning bg-warning/10 border-warning/30',
-      spin: true,
-    },
-    done: {
-      label: t.statusDone,
-      Icon: CheckCircle2,
-      cls: 'text-success bg-success/10 border-success/30',
-      spin: false,
-    },
-    error: {
-      label: t.statusError,
-      Icon: AlertCircle,
-      cls: 'text-error bg-error/10 border-error/35',
-      spin: false,
-    },
+  const statusMap = {
+    pending: { label: t.statusPending, dot: 'bg-txt-faint' },
+    processing: { label: t.statusProcessing, dot: 'bg-warning animate-pulse' },
+    done: { label: t.statusDone, dot: 'bg-success' },
+    error: { label: t.statusError, dot: 'bg-error' },
   };
-
-  const st = statusConfig[item.status] || statusConfig.pending;
-  const StatusIcon = st.Icon;
+  const st = statusMap[item.status] || statusMap.pending;
+  const displaySrc = holdOriginal && origSrc ? origSrc : item.result || origSrc;
 
   return (
-    <article
-      className={`bg-surface-2 border rounded-card overflow-hidden flex flex-col animate-panel-in transition-ui ${
-        item.status === 'error'
-          ? 'border-error/50'
+    <div
+      className={`bg-surface-2/60 border rounded-control overflow-hidden flex flex-col transition-ui ${
+        item.status === 'done'
+          ? 'border-border-hi'
+          : item.status === 'error'
+          ? 'border-accent/60'
           : 'border-border hover:border-border-hi'
       }`}
     >
-      {/* Checkerboard Preview */}
-      <div className="w-full aspect-square checker-bg flex items-center justify-center overflow-hidden p-3 relative border-b border-border">
-        {previewSrc && (
+      <div className="w-full aspect-square checker-bg flex items-center justify-center overflow-hidden p-2 relative group">
+        {displaySrc && (
           <img
-            src={previewSrc}
+            src={displaySrc}
             alt={item.name}
-            className="max-w-full max-h-full object-contain"
+            className="max-w-full max-h-full object-contain select-none"
           />
         )}
 
-        {/* Top-left Status Pill (Icon + Text, never color alone) */}
-        <div
-          aria-live="polite"
-          className={`absolute top-2.5 left-2.5 px-2.5 py-0.5 rounded-pill border text-[11px] font-semibold inline-flex items-center gap-1.5 backdrop-blur-md ${st.cls}`}
-        >
-          <StatusIcon size={12} className={st.spin ? 'animate-spin' : ''} aria-hidden="true" />
-          <span>{st.label}</span>
-        </div>
+        {item.status === 'done' && origSrc && (
+          <button
+            type="button"
+            onMouseDown={() => setHoldOriginal(true)}
+            onMouseUp={() => setHoldOriginal(false)}
+            onMouseLeave={() => setHoldOriginal(false)}
+            onTouchStart={() => setHoldOriginal(true)}
+            onTouchEnd={() => setHoldOriginal(false)}
+            title={t.holdBeforeBtn}
+            className="absolute top-1.5 right-1.5 px-2 py-0.5 rounded-pill bg-black/75 border border-white/20 text-[10px] font-medium text-white opacity-0 group-hover:opacity-100 focus:opacity-100 flex items-center gap-1 transition-ui"
+          >
+            <Eye size={10} />
+            <span>{t.holdBeforeBtn}</span>
+          </button>
+        )}
       </div>
 
-      {/* Card Body */}
-      <div className="p-3 flex flex-col gap-2.5 flex-1">
-        {/* Editable File Name */}
+      <div className="p-2.5 flex flex-col gap-1.5 flex-1 bg-surface">
+        {/* Editable file name */}
         <div className="relative group/rename flex items-center">
           <input
             type="text"
@@ -130,77 +101,72 @@ export default function QueueCard({
                 e.currentTarget.blur();
               }
             }}
-            title={t.renameTitle}
-            aria-label={t.renameAria}
-            className="w-full h-8 pl-2.5 pr-7 rounded-control bg-surface border border-border hover:border-border-hi focus:border-accent text-[12px] font-medium text-txt-strong truncate focus:outline-none transition-ui"
+            aria-label="File name"
+            className="w-full h-7 pl-1.5 pr-5 rounded bg-transparent hover:bg-surface-2 focus:bg-surface-2 border border-transparent hover:border-border focus:border-accent text-[12px] font-medium text-txt-strong truncate focus:outline-none transition-ui"
           />
           <Pencil
-            size={12}
-            aria-hidden="true"
-            className="pointer-events-none absolute right-2.5 text-txt-faint group-hover/rename:text-txt-dim transition-ui"
+            size={11}
+            className="pointer-events-none absolute right-1.5 text-txt-faint opacity-0 group-hover/rename:opacity-80 transition-ui"
           />
         </div>
 
-        {/* Actionable Error Message if failed */}
-        {item.status === 'error' && item.errorMsg && (
-          <p
-            role="alert"
-            title={item.errorMsg}
-            className="text-[11px] leading-snug text-error line-clamp-3 px-0.5"
-          >
-            {item.errorMsg}
-          </p>
-        )}
+        {/* Status */}
+        <div className="flex items-center gap-1.5 px-1 text-[11px] text-txt-dim">
+          <span className={`w-2 h-2 rounded-pill shrink-0 ${st.dot}`} />
+          <span className="truncate" title={item.errorMsg || st.label}>
+            {item.errorMsg || st.label}
+          </span>
+        </div>
 
         {/* Actions */}
-        <div className="mt-auto flex flex-col gap-1.5">
+        <div className="mt-auto pt-1 flex flex-col gap-1.5">
           {item.status === 'done' && (
             <button
               type="button"
               onClick={() => onDownload(item)}
-              className="w-full h-9 px-3 rounded-control bg-accent hover:bg-accent-hover text-white font-semibold text-[12px] flex items-center justify-center gap-1.5 transition-ui"
+              className="w-full h-7 px-2 rounded-[8px] bg-accent hover:bg-accent-hover text-white font-semibold text-[11px] flex items-center justify-center gap-1 transition-ui"
             >
-              <Download size={13} />
-              <span>{t.downloadPngBtn}</span>
+              <Download size={12} />
+              <span>PNG</span>
             </button>
           )}
 
-          <div className="grid grid-cols-3 gap-1.5">
+          <div className="grid grid-cols-3 gap-1">
             <button
               type="button"
               onClick={() => onProcess(item.id)}
               disabled={item.status === 'processing'}
-              aria-label={item.status === 'done' ? t.reprocessItemAria : t.processItemAria}
-              title={item.status === 'done' ? t.reprocessItemAria : t.processItemAria}
-              className="h-9 rounded-control bg-surface border border-border-hi text-txt-dim hover:text-txt-strong hover:border-accent disabled:opacity-40 flex items-center justify-center transition-ui"
+              title={item.status === 'done' ? t.reprocessTip : t.processTip}
+              aria-label={item.status === 'done' ? t.reprocessTip : t.processTip}
+              className="h-7 rounded-[8px] bg-surface-2 border border-border text-txt-dim flex items-center justify-center hover:border-border-hi hover:text-txt-strong disabled:opacity-40 transition-ui"
             >
-              {item.status === 'done' ? <RotateCcw size={14} /> : <Play size={14} />}
+              {item.status === 'done' ? <RotateCcw size={12} /> : <Play size={12} />}
             </button>
 
             <button
               type="button"
               onClick={() => onEdit(item)}
               disabled={item.status === 'processing'}
-              aria-label={t.editItemAria}
-              title={t.editItemAria}
-              className="h-9 rounded-control bg-surface border border-border-hi text-txt-dim hover:text-txt-strong hover:border-accent disabled:opacity-40 flex items-center justify-center transition-ui"
+              title={t.editTip}
+              aria-label={t.editTip}
+              className="h-7 rounded-[8px] bg-surface-2 border border-border text-txt-dim flex items-center justify-center hover:border-border-hi hover:text-txt-strong disabled:opacity-40 transition-ui"
             >
-              <Edit3 size={14} />
+              <Edit3 size={12} />
             </button>
 
             <button
               type="button"
               onClick={() => onRemove(item.id)}
               disabled={item.status === 'processing'}
-              aria-label={t.removeItemAria}
-              title={t.removeItemAria}
-              className="h-9 rounded-control bg-surface border border-border-hi text-txt-dim hover:text-error hover:border-error disabled:opacity-40 flex items-center justify-center transition-ui"
+              title={t.removeTip}
+              aria-label={t.removeTip}
+              className="h-7 rounded-[8px] bg-surface-2 border border-border text-txt-dim flex items-center justify-center hover:border-accent hover:text-accent-txt disabled:opacity-40 transition-ui"
             >
-              <Trash2 size={14} />
+              <Trash2 size={12} />
             </button>
           </div>
         </div>
       </div>
-    </article>
+    </div>
   );
 }

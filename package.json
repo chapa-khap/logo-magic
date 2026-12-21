@@ -1,8 +1,7 @@
 {
   "name": "cutout-studio",
   "private": true,
-  "version": "3.0.0",
-  "description": "Browser-based tool to clean up logos and portraits: background removal, auto-crop, and optional Gemini AI reconstruction.",
+  "version": "3.1.0",
   "type": "module",
   "scripts": {
     "dev": "vite",
